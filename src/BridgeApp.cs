@@ -29,7 +29,7 @@ namespace RemoteInputBridge {
     [DllImport("user32.dll", SetLastError = true)] static extern bool RemoveClipboardFormatListener(IntPtr hwnd);
 
     const int Port = 19845;
-    const string AppVersion = "1.3.2";
+    const string AppVersion = "1.3.3";
     const int PushHotkeyId = 0x5249;
     const int WM_CLIPBOARDUPDATE = 0x031D;
     const int MaxClipboardItems = 20;

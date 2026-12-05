@@ -400,7 +400,10 @@ namespace RemoteInputBridge {
         if (s.EndsWith("\r", StringComparison.Ordinal)) s = s.Substring(0, s.Length - 1);
         else if (s.EndsWith("\n", StringComparison.Ordinal)) s = s.Substring(0, s.Length - 1);
       }
-      return s.Replace('\r', '\n');
+      s = s.Replace('\r', '\n');
+      // Empty Chromium/Lexical/ProseMirror editors often expose "\n" or "\n\n" for an empty paragraph (<p><br></p>).
+      if (s.Trim('\n').Length == 0) return "";
+      return s;
     }
 
     static int CountTextElements(string s, int startIndex) {
