@@ -4,7 +4,7 @@
 
 由 [MAKOTO LAB](https://makotolab.tw/) 開發的輕量 Windows 跨裝置輸入橋接工具。讓您在電腦上點擊任意輸入框時，能直接用手機鍵盤、滑動輸入或語音聽寫即時打字回傳電腦，並隨時將電腦複製的文字一鍵同步到手機上。
 
-**[下載 Windows 安裝檔 (v1.1.0)](https://github.com/lancer1234/RemoteInputBridge/releases/tag/v1.1.0)** · [官方介紹頁](https://makotolab.tw/projects/remote-input-bridge/) · [隱私權聲明](https://makotolab.tw/privacy/)
+**[下載 Windows 安裝檔 (v1.2.0)](https://github.com/lancer1234/RemoteInputBridge/releases/tag/v1.2.0)** · [所有版本 Releases](https://github.com/lancer1234/RemoteInputBridge/releases) · [官方介紹頁](https://makotolab.tw/projects/remote-input-bridge/) · [隱私權聲明](https://makotolab.tw/privacy/)
 
 ---
 
@@ -22,17 +22,17 @@
 搭配 iOS 原生 App 可額外解鎖：
 - **動態島（Live Activity）即時同步**：鎖定畫面與動態島即時顯示目前電腦聚焦的應用程式與欄位名稱，點一下秒開輸入畫面。
 - **背景喚醒推播**：在 Windows 按 **`Ctrl + Alt + P`**（或點「測試推播」），即可喚醒手機一鍵進入編輯模式。
-- **QR Code 一秒配對**：內建相機掃碼，自動記憶配對碼與推播憑證。
+- **區網自動探索 & QR Code 一秒配對**：支援 Bonjour mDNS 自動探索同 Wi-Fi 下的 Windows 電腦（支援多台電腦辨識與 DHCP IP 變更自動重連），亦可內建相機掃碼記憶配對碼與推播憑證。
 
 ---
 
 ## 安裝與快速開始（Windows 10 / 11 x64）
 
-1. 前往 [Releases](https://github.com/lancer1234/RemoteInputBridge/releases) 下載 **`RemoteInputBridge-Setup.exe`**（單檔安裝精靈，僅 78 KB，無須解壓縮）。
+1. 前往 [Releases](https://github.com/lancer1234/RemoteInputBridge/releases/latest) 下載最新版 **`RemoteInputBridge-Setup.exe`**（單檔安裝精靈，約 93 KB，無須解壓縮）。
    *(若偏好綠色免安裝版，亦可改下載同頁面的 `RemoteInputBridge-win64.zip`。)*
 2. 執行 **`RemoteInputBridge-Setup.exe`**，預設已勾選：
-   - **登入 Windows 時自動啟動**（縮到右下角工具列背景待命）
-   - **自動放行 Windows 防火牆**（允許 TCP `19845` 區網連線，僅此步會提示一次管理員確認）
+   - **登入 Windows 時自動啟動**（縮到右下角工具列背景待命，依系統語系自動顯示繁中／英文）
+   - **自動放行 Windows 防火牆**（允許 TCP `19845` 與 UDP `19846` 區網探索與連線，僅此步會提示一次管理員確認）
 3. 點擊「**安裝並啟動**」，程式會自動完成安裝、建立開始功能表捷徑並開啟主視窗。
 4. 確保手機與電腦連在**同一個 Wi-Fi 區域網路**，用手機開啟顯示的網址或以 iOS App 掃描 QR Code 即可開始使用。
 5. 日後如需移除，可隨時至 Windows「設定 → 應用程式 → 已安裝的應用程式」找到 **RemoteInputBridge — MAKOTO LAB** 一鍵乾淨解除安裝。
