@@ -158,7 +158,7 @@ public sealed class BridgeSetup : Form {
     using (var uk = Registry.CurrentUser.CreateSubKey(UninstallRegPath)) {
       if (uk != null) {
         uk.SetValue("DisplayName", "RemoteInputBridge — MAKOTO LAB");
-        uk.SetValue("DisplayVersion", "1.1.1");
+        uk.SetValue("DisplayVersion", "1.1.2");
         uk.SetValue("Publisher", "MAKOTO LAB");
         uk.SetValue("InstallLocation", InstallDir);
         uk.SetValue("URLInfoAbout", "https://github.com/lancer1234/RemoteInputBridge");

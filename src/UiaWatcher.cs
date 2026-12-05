@@ -112,7 +112,8 @@ namespace RemoteInputBridge {
         }
 
         bool isEditType = ct == ControlType.Edit || isEditableDocument;
-        if (!isEditType && !hasWritableValue) {
+        bool isWritableInput = isEditType || ((ct == ControlType.ComboBox || ct == ControlType.Custom) && hasWritableValue);
+        if (!isWritableInput) {
           EmitIdle();
           return;
         }
