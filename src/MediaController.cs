@@ -131,9 +131,9 @@ namespace RemoteInputBridge {
           info.HasSession, info.AppId, info.Title, info.Artist, info.IsPlaying,
           Math.Floor(info.PositionSec), Math.Floor(info.DurationSec));
 
-        // Avoid snapping the progress bar back to old position while user is scrubbing.
-        bool inSeekCooldown = (DateTime.UtcNow.Ticks - Interlocked.Read(ref lastSeekTicks)) < TimeSpan.FromMilliseconds(900).Ticks;
-        if (!forceEmit && inSeekCooldown && sig != lastSignature) {
+        // Avoid snapping the progress bar back to old position while user is scrubbing or player is buffering.
+        bool inSeekCooldown = (DateTime.UtcNow.Ticks - Interlocked.Read(ref lastSeekTicks)) < TimeSpan.FromMilliseconds(1400).Ticks;
+        if (inSeekCooldown && sig != lastSignature) {
           lock (stateLock) {
             if (lastState.HasSession && info.HasSession && lastState.Title == info.Title) return;
           }
@@ -209,16 +209,20 @@ namespace RemoteInputBridge {
               var tl = session.GetTimelineProperties();
               double start = tl != null ? tl.StartTime.TotalSeconds : 0;
               long ticks = (long)((start + targetSec) * 10000000.0);
-              AwaitOp(session.TryChangePlaybackPositionAsync(ticks), 1000);
+              bool ok = AwaitOp(session.TryChangePlaybackPositionAsync(ticks), 1200);
+              if (!ok) {
+                Thread.Sleep(150);
+                AwaitOp(session.TryChangePlaybackPositionAsync(ticks), 1200);
+              }
             }
           }
           Interlocked.Exchange(ref lastSeekTicks, DateTime.UtcNow.Ticks);
-          Thread.Sleep(70);
+          Thread.Sleep(130);
           bool more;
           lock (seekLock) { more = hasPendingSeek; }
           if (!more) {
-            Thread.Sleep(120);
-            PollOnce(true);
+            Thread.Sleep(350);
+            PollOnce(false);
           }
         } catch { }
       }
