@@ -45,6 +45,8 @@ namespace RemoteInputBridge {
     bool hasPendingUpdate;
     bool workerRunning;
     long lastRemoteApplyTicks;
+    string lastPollCandidate;
+    int pollCandidateCount;
     System.Threading.Timer debounceTimer;
     System.Threading.Timer pollTimer;
     bool disposed;
@@ -152,6 +154,8 @@ namespace RemoteInputBridge {
           currentElement = el;
           currentSessionId = sessionId;
           lastSentText = text;
+          lastPollCandidate = null;
+          pollCandidateCount = 0;
           currentIsChromium = isChromium;
           currentHasWritableValue = hasWritableValue;
           currentHasTextPattern = hasTextPattern;
@@ -229,9 +233,16 @@ namespace RemoteInputBridge {
         }
         if (text == null) return;
         text = NormalizeReadText(text, readFromTextPattern);
-        if (string.Equals(text, prev, StringComparison.Ordinal)) return;
+        if (string.Equals(text, prev, StringComparison.Ordinal)) {
+          lastPollCandidate = null;
+          pollCandidateCount = 0;
+          return;
+        }
 
-        // Avoid snapping back a trailing newline right after a remote phone edit if the control omits it.
+        // Never wipe non-empty phone text due to transient empty UIA reads in Chromium/Electron.
+        if (string.IsNullOrEmpty(text) && !string.IsNullOrEmpty(prev)) return;
+
+        // Avoid snapping back to empty or dropping trailing newline right after a remote phone edit.
         if (prev.EndsWith("\n", StringComparison.Ordinal) &&
             string.Equals(text, prev.TrimEnd('\n'), StringComparison.Ordinal) &&
             (DateTime.UtcNow.Ticks - Interlocked.Read(ref lastRemoteApplyTicks)) < TimeSpan.FromSeconds(3).Ticks) {
@@ -241,7 +252,19 @@ namespace RemoteInputBridge {
         lock (applySignalLock) {
           if (workerRunning || hasPendingUpdate) return;
         }
-        if ((DateTime.UtcNow.Ticks - Interlocked.Read(ref lastRemoteApplyTicks)) < TimeSpan.FromMilliseconds(700).Ticks) return;
+        if ((DateTime.UtcNow.Ticks - Interlocked.Read(ref lastRemoteApplyTicks)) < TimeSpan.FromMilliseconds(1800).Ticks) return;
+
+        // Require 2 consecutive matching reads so transient DOM/UIA glitches don't overwrite phone text.
+        if (!string.Equals(text, lastPollCandidate, StringComparison.Ordinal)) {
+          lastPollCandidate = text;
+          pollCandidateCount = 1;
+          return;
+        }
+        if (pollCandidateCount < 2) {
+          pollCandidateCount++;
+        }
+        lastPollCandidate = null;
+        pollCandidateCount = 0;
 
         lock (syncLock) {
           if (currentElement != el || currentSessionId != sid) return;
@@ -366,15 +389,25 @@ namespace RemoteInputBridge {
         }
         try { el.SetFocus(); } catch { }
 
-        if (atEnd && newText.StartsWith(prevText, StringComparison.Ordinal)) {
-          string append = newText.Substring(prevText.Length);
-          if (append.Length > 0) PasteOrTypeText(append);
-        } else if (atEnd && prevText.StartsWith(newText, StringComparison.Ordinal)) {
-          int backspaces = CountTextElements(prevText, newText.Length);
-          if (backspaces > 0) SendVirtualKeyRepeats(0x08, backspaces);
+        if (atEnd) {
+          int prefixLen = CommonPrefixLength(prevText, newText);
+          int backspaces = CountTextElements(prevText, prefixLen);
+          string append = newText.Substring(prefixLen);
+          if (backspaces <= 16) {
+            if (backspaces > 0) {
+              SendVirtualKeyRepeats(0x08, backspaces);
+              if (append.Length > 0) Thread.Sleep(20);
+            }
+            if (append.Length > 0) PasteOrTypeText(append);
+          } else {
+            SendCtrlA();
+            Thread.Sleep(75);
+            if (newText.Length > 0) PasteOrTypeText(newText);
+            else SendVirtualKeyRepeats(0x08, 1);
+          }
         } else {
           SendCtrlA();
-          Thread.Sleep(45);
+          Thread.Sleep(75);
           if (newText.Length > 0) PasteOrTypeText(newText);
           else SendVirtualKeyRepeats(0x08, 1);
         }
@@ -404,6 +437,14 @@ namespace RemoteInputBridge {
       // Empty Chromium/Lexical/ProseMirror editors often expose "\n" or "\n\n" for an empty paragraph (<p><br></p>).
       if (s.Trim('\n').Length == 0) return "";
       return s;
+    }
+
+    static int CommonPrefixLength(string a, string b) {
+      int len = Math.Min(a.Length, b.Length);
+      int i = 0;
+      while (i < len && a[i] == b[i]) i++;
+      if (i > 0 && i < len && char.IsHighSurrogate(a[i - 1])) i--;
+      return i;
     }
 
     static int CountTextElements(string s, int startIndex) {

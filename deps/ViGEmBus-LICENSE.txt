@@ -1,0 +1,65 @@
+﻿BSD 3-Clause License
+
+Copyright (c) 2016-2020
+, Nefarius Software Solutions e.U.
+All rights
+ reserved.
+
+Redistribution and use in source 
+and binary forms, with or without
+modificatio
+n, are permitted provided that the following 
+conditions are met:
+
+1. Redistributions of so
+urce code must retain the above copyright not
+ice, this
+   list of conditions and the follo
+wing disclaimer.
+
+2. Redistributions in binar
+y form must reproduce the above copyright not
+ice,
+   this list of conditions and the follo
+wing disclaimer in the documentation
+   and/o
+r other materials provided with the distribut
+ion.
+
+3. Neither the name of the copyright ho
+lder nor the names of its
+   contributors may
+ be used to endorse or promote products deriv
+ed from
+   this software without specific pri
+or written permission.
+
+THIS SOFTWARE IS PROV
+IDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTOR
+S "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTI
+ES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIE
+D WARRANTIES OF MERCHANTABILITY AND FITNESS F
+OR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO
+ EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBU
+TORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCI
+DENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCU
+REMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS 
+OF USE, DATA, OR PROFITS; OR BUSINESS INTERRU
+PTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LI
+ABILITY, WHETHER IN CONTRACT, STRICT LIABILIT
+Y,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE
+) ARISING IN ANY WAY OUT OF THE USE
+OF THIS S
+OFTWARE, EVEN IF ADVISED OF THE POSSIBILITY O
+F SUCH DAMAGE.
+
+

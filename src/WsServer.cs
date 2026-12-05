@@ -29,6 +29,10 @@ namespace RemoteInputBridge {
     public event Action<string, string> TextReceived;
     public event Action<string> KeyActionReceived;
     public event Action<string, string, bool?> ApnsTokenReceived;
+    public event Action<string, double> MediaActionReceived;
+    public event Action<string, ushort, double, double, double, double, double, double> GamepadStateReceived;
+    public event Action GamepadDisconnectReceived;
+    public event Action<string, int, int> MouseActionReceived;
     public event Action<int> ClientCountChanged;
 
     public int ClientCount { get { lock (clientsLock) return clients.Count; } }
@@ -252,6 +256,30 @@ namespace RemoteInputBridge {
         string act = ReadJsonStr(json, "activityToken");
         bool? sandbox = ReadJsonBoolNullable(json, "sandbox");
         if (ApnsTokenReceived != null) ApnsTokenReceived(dev, act, sandbox);
+      } else if (type == "media") {
+        string action = ReadJsonStr(json, "action");
+        double pos = ReadJsonDouble(json, "position", 0.0);
+        if (MediaActionReceived != null) MediaActionReceived(action, pos);
+      } else if (type == "gamepad") {
+        string action = ReadJsonStr(json, "action");
+        if (action == "disconnect" || action == "reset") {
+          if (GamepadDisconnectReceived != null) GamepadDisconnectReceived();
+        } else {
+          string mode = ReadJsonStr(json, "mode");
+          ushort btns = (ushort)Math.Max(0, Math.Min(65535, (int)Math.Round(ReadJsonDouble(json, "buttons", 0.0))));
+          double lx = ReadJsonDouble(json, "lx", 0.0);
+          double ly = ReadJsonDouble(json, "ly", 0.0);
+          double rx = ReadJsonDouble(json, "rx", 0.0);
+          double ry = ReadJsonDouble(json, "ry", 0.0);
+          double lt = ReadJsonDouble(json, "lt", 0.0);
+          double rt = ReadJsonDouble(json, "rt", 0.0);
+          if (GamepadStateReceived != null) GamepadStateReceived(mode, btns, lx, ly, rx, ry, lt, rt);
+        }
+      } else if (type == "mouse") {
+        string action = ReadJsonStr(json, "action");
+        int dx = (int)Math.Round(ReadJsonDouble(json, "dx", 0.0));
+        int dy = (int)Math.Round(ReadJsonDouble(json, "dy", 0.0));
+        if (MouseActionReceived != null) MouseActionReceived(action, dx, dy);
       }
     }
 
@@ -280,6 +308,23 @@ namespace RemoteInputBridge {
       }
       sb.Append("]}");
       BroadcastText(sb.ToString());
+    }
+
+    public void BroadcastMedia(MediaStateInfo m) {
+      if (m == null) return;
+      string json = string.Format(
+        "{{\"type\":\"media\",\"hasSession\":{0},\"app\":\"{1}\",\"title\":\"{2}\",\"artist\":\"{3}\",\"album\":\"{4}\",\"isPlaying\":{5},\"position\":{6},\"duration\":{7},\"thumb\":\"{8}\"}}",
+        m.HasSession ? "true" : "false",
+        EscapeJson(m.AppId),
+        EscapeJson(m.Title),
+        EscapeJson(m.Artist),
+        EscapeJson(m.Album),
+        m.IsPlaying ? "true" : "false",
+        m.PositionSec.ToString("F2", System.Globalization.CultureInfo.InvariantCulture),
+        m.DurationSec.ToString("F2", System.Globalization.CultureInfo.InvariantCulture),
+        EscapeJson(m.ThumbBase64)
+      );
+      BroadcastText(json);
     }
 
     public void BroadcastText(string text) {
@@ -339,6 +384,13 @@ namespace RemoteInputBridge {
         else sb.Append(c);
       }
       return sb.ToString();
+    }
+
+    static double ReadJsonDouble(string json, string key, double fallback) {
+      var m = Regex.Match(json, "\"" + Regex.Escape(key) + "\"\\s*:\\s*(-?\\d+(?:\\.\\d+)?)");
+      double v;
+      if (m.Success && double.TryParse(m.Groups[1].Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v)) return v;
+      return fallback;
     }
 
     static string UnescapeJson(string s) {

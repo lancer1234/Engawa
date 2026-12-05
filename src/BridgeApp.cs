@@ -29,7 +29,7 @@ namespace RemoteInputBridge {
     [DllImport("user32.dll", SetLastError = true)] static extern bool RemoveClipboardFormatListener(IntPtr hwnd);
 
     const int Port = 19845;
-    const string AppVersion = "1.3.3";
+    const string AppVersion = "1.4.0";
     const int PushHotkeyId = 0x5249;
     const int WM_CLIPBOARDUPDATE = 0x031D;
     const int MaxClipboardItems = 20;
@@ -39,6 +39,8 @@ namespace RemoteInputBridge {
 
     string pairingToken;
     readonly UiaWatcher uia = new UiaWatcher();
+    readonly MediaController media = new MediaController();
+    readonly GamepadBridge gamepad = new GamepadBridge();
     WsServer ws;
     LanDiscoveryResponder discovery;
     readonly ApnsSender apns = new ApnsSender();
@@ -211,9 +213,14 @@ namespace RemoteInputBridge {
       discovery.Start();
       ReloadApns(false);
       uia.Start();
+      media.MediaChanged += info => { if (ws != null) ws.BroadcastMedia(info); };
+      media.Start();
       UpdateConnectionUi();
       Log(L("伺服器已啟動於連接埠 " + Port + "（Token=" + pairingToken + "，UDP 探索埠 " + LanDiscoveryResponder.DiscoveryPort + "）",
             "Server listening on port " + Port + " (Token=" + pairingToken + ", UDP discovery " + LanDiscoveryResponder.DiscoveryPort + ")"));
+      Log(gamepad.IsDriverInstalled
+        ? L("虛擬手把驅動（ViGEmBus）：已安裝（支援 Xbox 360 / DualShock 4）", "Virtual Gamepad Driver (ViGEmBus): Installed (Xbox 360 / DualShock 4)")
+        : L("虛擬手把驅動（ViGEmBus）：未安裝（將自動使用鍵盤映射模式）", "Virtual Gamepad Driver (ViGEmBus): Not installed (keyboard fallback active)"));
       Log(L("提示：按 Ctrl + Alt + P 可手動對已註冊 iPhone 發送喚醒推播。",
             "Tip: Press Ctrl + Alt + P to send a wake notification to your paired iPhone."));
       CheckFirewall();
@@ -243,12 +250,15 @@ namespace RemoteInputBridge {
 
     void WireWsEvents() {
       ws.ClientCountChanged += count => {
+        media.SetHasClients(count > 0);
+        if (count == 0) gamepad.ResetState();
         if (count > 0) {
           if (lastEditableFocus != null) ws.BroadcastFocus(lastEditableFocus);
           else ws.BroadcastFocus(new FocusFieldInfo { SessionId = "", IsEditable = false, AppName = "", FieldName = "", Text = "" });
           List<string> clipSnap;
           lock (clipboardItems) clipSnap = new List<string>(clipboardItems);
           ws.BroadcastClipboard(clipSnap);
+          ws.BroadcastMedia(media.GetSnapshot());
         }
         SafeUI(() => {
           lblClients.Text = L("已連線裝置數：" + count, "Connected devices: " + count);
@@ -259,6 +269,9 @@ namespace RemoteInputBridge {
       ws.TextReceived += (sid, text) => {
         string err;
         bool ok = uia.ApplyRemoteText(sid, text, out err);
+        if (ok && lastEditableFocus != null && (string.IsNullOrEmpty(sid) || lastEditableFocus.SessionId == sid)) {
+          lastEditableFocus.Text = text ?? "";
+        }
         if (!ok && !string.IsNullOrEmpty(err)) SafeUI(() => Log(L("寫入失敗：" + err, "Write failed: " + err)));
       };
 
@@ -268,6 +281,45 @@ namespace RemoteInputBridge {
           inputs[0].type = 1; inputs[0].data.keyboard.key = 0x0D;
           inputs[1].type = 1; inputs[1].data.keyboard.key = 0x0D; inputs[1].data.keyboard.flags = 2;
           SendInput(2, inputs, Marshal.SizeOf(typeof(Input)));
+        }
+      };
+
+      ws.MediaActionReceived += (action, pos) => {
+        media.HandleAction(action, pos);
+      };
+
+      ws.GamepadStateReceived += (mode, btns, lx, ly, rx, ry, lt, rt) => {
+        gamepad.ApplyState(mode, btns, lx, ly, rx, ry, lt, rt);
+      };
+
+      ws.GamepadDisconnectReceived += () => {
+        gamepad.Unplug();
+      };
+
+      ws.MouseActionReceived += (action, dx, dy) => {
+        if (action == "move") {
+          var inp = new Input[1];
+          inp[0].type = 0; inp[0].data.mouse.x = dx; inp[0].data.mouse.y = dy; inp[0].data.mouse.flags = 0x0001;
+          SendInput(1, inp, Marshal.SizeOf(typeof(Input)));
+        } else if (action == "scroll") {
+          var inp = new Input[1];
+          inp[0].type = 0; inp[0].data.mouse.data = unchecked((uint)dy); inp[0].data.mouse.flags = 0x0800;
+          SendInput(1, inp, Marshal.SizeOf(typeof(Input)));
+        } else if (action == "left_click") {
+          var inp = new Input[2];
+          inp[0].type = 0; inp[0].data.mouse.flags = 0x0002;
+          inp[1].type = 0; inp[1].data.mouse.flags = 0x0004;
+          SendInput(2, inp, Marshal.SizeOf(typeof(Input)));
+        } else if (action == "right_click") {
+          var inp = new Input[2];
+          inp[0].type = 0; inp[0].data.mouse.flags = 0x0008;
+          inp[1].type = 0; inp[1].data.mouse.flags = 0x0010;
+          SendInput(2, inp, Marshal.SizeOf(typeof(Input)));
+        } else if (action == "left_down" || action == "left_up" || action == "right_down" || action == "right_up") {
+          var inp = new Input[1];
+          inp[0].type = 0;
+          inp[0].data.mouse.flags = action == "left_down" ? 0x0002u : action == "left_up" ? 0x0004u : action == "right_down" ? 0x0008u : 0x0010u;
+          SendInput(1, inp, Marshal.SizeOf(typeof(Input)));
         }
       };
 
@@ -681,6 +733,8 @@ namespace RemoteInputBridge {
         suppressClearTimer.Dispose();
         if (liveActivityDebounceTimer != null) liveActivityDebounceTimer.Dispose();
         if (discovery != null) discovery.Dispose();
+        media.Dispose();
+        gamepad.Dispose();
         tray.Dispose();
         uia.Dispose();
         if (ws != null) ws.Dispose();
