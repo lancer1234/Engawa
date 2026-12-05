@@ -52,24 +52,66 @@ button:active { opacity: .8; }
 .clip-text { font-size: 15px; line-height: 1.4; color: #f2f2f7; word-break: break-word; max-height: 6.2em; overflow: hidden; flex: 1; }
 .clip-btn { flex: 0 0 auto; width: auto; height: 34px; padding: 0 14px; font-size: 13px; border-radius: 9px; background: #0a84ff; }
 .clip-empty { text-align: center; color: #8e8e9a; margin-top: 48px; font-size: 14px; }
-.pro-hero {
-  background: linear-gradient(145deg, #1b283d 0%, #1c1c24 100%);
-  border: 1px solid #2e4266; border-radius: 16px; padding: 18px; margin-bottom: 12px;
+.pro-wrap { display: flex; flex-direction: column; gap: 12px; padding-bottom: 18px; }
+.pro-top {
+  background: radial-gradient(circle at top right, #1f3456 0%, #18181f 68%);
+  border: 1px solid #2c3e5e; border-radius: 16px; padding: 16px;
 }
-.pro-badge {
-  display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: .06em;
-  color: #64a8ff; background: rgba(10,132,255,.16); padding: 4px 10px; border-radius: 99px; margin-bottom: 8px;
+.di-pill {
+  background: #050507; border: 1px solid #26262f; border-radius: 99px;
+  padding: 8px 14px; display: flex; align-items: center; justify-content: space-between;
+  margin-bottom: 12px; box-shadow: 0 8px 20px rgba(0,0,0,.45);
 }
-.pro-title { font-size: 18px; font-weight: 700; color: #fff; margin-bottom: 6px; }
-.pro-sub { font-size: 13px; line-height: 1.5; color: #b4b4c4; }
-.pro-list { display: flex; flex-direction: column; gap: 10px; padding-bottom: 16px; }
-.pro-item {
-  background: #1f1f26; border: 1px solid #2e2e38; border-radius: 12px; padding: 13px 14px;
+.di-left { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; color: #fff; }
+.di-dot { width: 8px; height: 8px; border-radius: 50%; background: #30d158; box-shadow: 0 0 8px #30d158; }
+.di-right { font-size: 11px; color: #64a8ff; font-weight: 600; }
+.pro-h { font-size: 17px; font-weight: 700; color: #fff; margin: 0 0 4px; }
+.pro-p { font-size: 13px; color: #a8b0c2; line-height: 1.45; margin: 0; }
+.pro-card {
+  background: #1b1b22; border: 1px solid #2d2d37; border-radius: 16px; padding: 14px;
+  display: flex; flex-direction: column; gap: 10px;
 }
-.pro-item-t { font-size: 14px; font-weight: 700; color: #fff; margin-bottom: 4px; }
-.pro-item-d { font-size: 13px; line-height: 1.45; color: #9a9aa8; }
+.pro-card-head { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 700; color: #fff; }
+.pro-ico {
+  width: 28px; height: 28px; border-radius: 8px; background: rgba(10,132,255,.15);
+  color: #54a3ff; display: flex; align-items: center; justify-content: center; flex: 0 0 auto;
+}
+.pro-card-desc { font-size: 12.5px; color: #9a9aa8; line-height: 1.45; }
+.mock-media {
+  background: #131318; border: 1px solid #272731; border-radius: 12px; padding: 10px 12px;
+  display: flex; align-items: center; gap: 12px;
+}
+.mock-art {
+  width: 44px; height: 44px; border-radius: 9px; flex: 0 0 auto;
+  background: linear-gradient(135deg, #ff375f 0%, #5e5ce6 100%);
+  display: flex; align-items: center; justify-content: center; color: #fff;
+}
+.mock-bar { height: 3px; background: #2c2c38; border-radius: 2px; margin-top: 6px; overflow: hidden; }
+.mock-bar > div { width: 58%; height: 100%; background: #0a84ff; }
+.mock-pad {
+  background: #131318; border: 1px solid #272731; border-radius: 12px; padding: 12px;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+}
+.mock-stick {
+  width: 42px; height: 42px; border-radius: 50%; background: #1e1e26; border: 1.5px solid #353544;
+  display: flex; align-items: center; justify-content: center;
+}
+.mock-stick > div { width: 18px; height: 18px; border-radius: 50%; background: #0a84ff; }
+.mock-btns { display: grid; grid-template-columns: repeat(2, 18px); gap: 4px; }
+.mock-btns span {
+  width: 18px; height: 18px; border-radius: 50%; background: #262632; border: 1px solid #383848;
+  font-size: 9px; font-weight: 700; display: flex; align-items: center; justify-content: center; color: #d6d6e4;
+}
+.mock-track {
+  flex: 1; height: 44px; border-radius: 9px; background: #1a1a22; border: 1px dashed #363646;
+  display: flex; align-items: center; justify-content: center; font-size: 11px; color: #7e7e90;
+}
+.mock-lan {
+  background: #131318; border: 1px solid #272731; border-radius: 12px; padding: 10px 12px;
+  display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: #d2d2de;
+}
 .pro-cta {
-  display: block; text-align: center; text-decoration: none; margin-top: 4px;
+  display: flex; align-items: center; justify-content: center; gap: 6px; text-decoration: none;
   background: #0a84ff; color: #fff; font-size: 15px; font-weight: 600;
   padding: 13px 16px; border-radius: 12px;
 }
@@ -100,13 +142,7 @@ button:active { opacity: .8; }
   <div id="clipList" class="clip-list"><div class="clip-empty">在 Windows 複製文字後，會即時顯示在這裡</div></div>
 </div>
 <div id="panel-pro" class="panel">
-  <div class="pro-hero">
-    <span class="pro-badge" id="proBadge">iOS 原生 APP · PRO</span>
-    <div class="pro-title" id="proTitle">解鎖完整跨裝置操控體驗</div>
-    <div class="pro-sub" id="proSub">網頁版永久免費提供即時打字與基礎剪貼簿同步。搭配 iOS 原生 App 單次買斷 Pro，無廣告、零追蹤，一次解鎖全部進階功能：</div>
-  </div>
-  <div class="pro-list" id="proList"></div>
-  <a class="pro-cta" id="proCta" href="https://makotolab.tw/projects/remote-input-bridge/" target="_blank" rel="noreferrer">查看官方介紹與 Pro 詳情 ↗</a>
+  <div class="pro-wrap" id="proWrap"></div>
 </div>
 <script>
 const params = new URLSearchParams(location.search);
@@ -135,17 +171,7 @@ const T = isZh ? {
   clipEmpty: "在 Windows 複製文字後，會即時顯示在這裡",
   copy: "複製",
   copied: "已複製 ✓",
-  defaultField: "文字輸入框",
-  proBadge: "iOS 原生 APP · PRO",
-  proTitle: "解鎖完整跨裝置操控體驗",
-  proSub: "網頁版永久免費提供即時打字與基礎剪貼簿同步。搭配 iOS 原生 App 單次買斷 Pro（無廣告、零追蹤），即可解鎖：",
-  proCta: "查看官方介紹與 Pro 詳情 ↗",
-  proItems: [
-    ["動態島 & 背景喚醒推播", "鎖定畫面與動態島即時顯示目前輸入框，在 Windows 按 Ctrl + Alt + P 即可一鍵喚醒手機進入編輯。"],
-    ["多媒體遙控與封面進度條", "即時顯示電腦正在播放的歌曲／影片封面、進度條拖曳、上下首與系統音量控制。"],
-    ["Xbox 360 / PS4 虛擬手把與觸控板", "原生支援雙類比搖桿震動回饋、Xbox／PS 模式切換，以及單指移動、雙指右鍵與捲動的無線 Trackpad。"],
-    ["區網秒連 & iOS 快捷鍵", "Bonjour 自動探索電腦與 IP 變更修復，支援控制中心、鎖定畫面與 iPhone 動作按鈕一鍵直達。"]
-  ]
+  defaultField: "文字輸入框"
 } : {
   title: "RemoteInputBridge · Wireless Sync",
   connecting: "Connecting…",
@@ -163,17 +189,7 @@ const T = isZh ? {
   clipEmpty: "Text copied on Windows will appear here",
   copy: "Copy",
   copied: "Copied ✓",
-  defaultField: "Text Field",
-  proBadge: "iOS NATIVE APP · PRO",
-  proTitle: "Unlock the Full Wireless Suite",
-  proSub: "The web UI stays free forever for live typing and clipboard sync. Upgrade once in the iOS app (no ads, no tracking) to unlock:",
-  proCta: "Learn More About Pro ↗",
-  proItems: [
-    ["Dynamic Island & Wake Push", "See the focused Windows field on your Lock Screen & Dynamic Island, and press Ctrl + Alt + P on PC to wake your iPhone instantly."],
-    ["Media Remote with Cover Art", "View live album/video artwork, scrub the progress bar, skip tracks, and adjust Windows volume from your phone."],
-    ["Xbox 360 / PS4 Gamepad & Trackpad", "True virtual controller with dual analog sticks and haptics, plus a multi-touch Trackpad (tap to left-click, 2-finger tap to right-click & scroll)."],
-    ["LAN Auto-Discovery & Shortcuts", "Zero-config Bonjour discovery with automatic IP recovery, Control Center widget, and Action Button support."]
-  ]
+  defaultField: "Text Field"
 };
 document.title = T.title;
 connText.textContent = T.connecting;
@@ -186,18 +202,101 @@ editor.placeholder = T.placeholder;
 document.getElementById("btnClear").textContent = T.clear;
 document.getElementById("btnEnter").textContent = T.enter;
 document.querySelector(".clip-empty").textContent = T.clipEmpty;
-document.getElementById("proBadge").textContent = T.proBadge;
-document.getElementById("proTitle").textContent = T.proTitle;
-document.getElementById("proSub").textContent = T.proSub;
-document.getElementById("proCta").textContent = T.proCta;
-const proList = document.getElementById("proList");
-T.proItems.forEach(([t, d]) => {
-  const card = document.createElement("div");
-  card.className = "pro-item";
-  const h = document.createElement("div"); h.className = "pro-item-t"; h.textContent = t;
-  const p = document.createElement("div"); p.className = "pro-item-d"; p.textContent = d;
-  card.appendChild(h); card.appendChild(p); proList.appendChild(card);
-});
+document.getElementById("proWrap").innerHTML = isZh ? `
+  <div class="pro-top">
+    <div class="di-pill">
+      <div class="di-left"><span class="di-dot"></span><span>Chrome · 搜尋列</span></div>
+      <div class="di-right">點一下開始打字</div>
+    </div>
+    <h3 class="pro-h">把 iPhone 變成電腦的無線中控台</h3>
+    <p class="pro-p">免費網頁版搞定日常打字與剪貼簿；想把動態島、媒體遙控跟遊戲手把放進口袋，試試 iOS 原生 Pro 版（一次買斷、無廣告）。</p>
+  </div>
+  <div class="pro-card">
+    <div class="pro-card-head">
+      <span class="pro-ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></span>
+      <span>看得到封面的多媒體遙控器</span>
+    </div>
+    <div class="mock-media">
+      <div class="mock-art"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></div>
+      <div style="flex:1;min-width:0;">
+        <div style="font-size:13px;font-weight:600;color:#fff;">YouTube / Spotify 同步顯示</div>
+        <div style="font-size:11px;color:#8e8e9a;">拖曳進度條 · 上下首 · 系統音量</div>
+        <div class="mock-bar"><div></div></div>
+      </div>
+    </div>
+  </div>
+  <div class="pro-card">
+    <div class="pro-card-head">
+      <span class="pro-ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="12" rx="4"/><line x1="6" y1="12" x2="10" y2="12"/><line x1="8" y1="10" x2="8" y2="14"/><circle cx="16" cy="11" r="1"/><circle cx="18" cy="13" r="1"/></svg></span>
+      <span>真 Xbox / PS4 手把 + 無線觸控板</span>
+    </div>
+    <div class="mock-pad">
+      <div class="mock-stick"><div></div></div>
+      <div class="mock-btns"><span>△</span><span>○</span><span>□</span><span>✕</span></div>
+      <div class="mock-track">Trackpad · 單指左鍵 / 雙指右鍵</div>
+    </div>
+    <div class="pro-card-desc">Steam 直接辨識虛擬控制器，躺床也能玩；切到觸控板就能遠端點選與雙指捲動網頁。</div>
+  </div>
+  <div class="pro-card">
+    <div class="pro-card-head">
+      <span class="pro-ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1"/></svg></span>
+      <span>開 App 自動連上 · 控制中心一鍵喚醒</span>
+    </div>
+    <div class="mock-lan">
+      <span>DESKTOP-WIN11 (Bonjour)</span>
+      <span style="color:#30d158;font-weight:600;">● 已自動配對</span>
+    </div>
+    <div class="pro-card-desc">不用每次掃 QR Code，支援 iPhone 動作按鈕與 Windows 端 Ctrl + Alt + P 推播喚醒。</div>
+  </div>
+  <a class="pro-cta" href="https://makotolab.tw/projects/remote-input-bridge/" target="_blank" rel="noreferrer">查看 iOS App 與 Pro 介紹 ↗</a>
+` : `
+  <div class="pro-top">
+    <div class="di-pill">
+      <div class="di-left"><span class="di-dot"></span><span>Chrome · Search</span></div>
+      <div class="di-right">Tap to type</div>
+    </div>
+    <h3 class="pro-h">Turn iPhone Into a Wireless PC Deck</h3>
+    <p class="pro-p">Web stays free for typing and clipboard. Get the native iOS Pro upgrade (one-time purchase, zero ads) for Dynamic Island, media, gamepad &amp; trackpad.</p>
+  </div>
+  <div class="pro-card">
+    <div class="pro-card-head">
+      <span class="pro-ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></span>
+      <span>Media Remote with Live Cover Art</span>
+    </div>
+    <div class="mock-media">
+      <div class="mock-art"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></div>
+      <div style="flex:1;min-width:0;">
+        <div style="font-size:13px;font-weight:600;color:#fff;">YouTube / Spotify Now Playing</div>
+        <div style="font-size:11px;color:#8e8e9a;">Scrub timeline · Skip · System volume</div>
+        <div class="mock-bar"><div></div></div>
+      </div>
+    </div>
+  </div>
+  <div class="pro-card">
+    <div class="pro-card-head">
+      <span class="pro-ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="12" rx="4"/><line x1="6" y1="12" x2="10" y2="12"/><line x1="8" y1="10" x2="8" y2="14"/><circle cx="16" cy="11" r="1"/><circle cx="18" cy="13" r="1"/></svg></span>
+      <span>Xbox / PS4 Gamepad &amp; Multi-Touch Trackpad</span>
+    </div>
+    <div class="mock-pad">
+      <div class="mock-stick"><div></div></div>
+      <div class="mock-btns"><span>△</span><span>○</span><span>□</span><span>✕</span></div>
+      <div class="mock-track">Trackpad · Tap / 2-Finger Right Click</div>
+    </div>
+    <div class="pro-card-desc">Recognized natively by Steam with dual analog sticks &amp; haptics, or switch to Trackpad to control your cursor from the couch.</div>
+  </div>
+  <div class="pro-card">
+    <div class="pro-card-head">
+      <span class="pro-ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1"/></svg></span>
+      <span>Auto-Discovery &amp; Control Center Launch</span>
+    </div>
+    <div class="mock-lan">
+      <span>DESKTOP-WIN11 (Bonjour)</span>
+      <span style="color:#30d158;font-weight:600;">● Ready</span>
+    </div>
+    <div class="pro-card-desc">Instant LAN discovery without re-scanning QR codes, Action Button support, and Ctrl + Alt + P wake push.</div>
+  </div>
+  <a class="pro-cta" href="https://makotolab.tw/projects/remote-input-bridge/" target="_blank" rel="noreferrer">Explore iOS App &amp; Pro ↗</a>
+`;
 
 let ws, sessionId = "", suppressInput = false;
 
