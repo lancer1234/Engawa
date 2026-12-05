@@ -251,15 +251,15 @@ namespace RemoteInputBridge {
               try {
                 suppressClipboard = true;
                 if (Clipboard.ContainsText()) backupText = Clipboard.GetText();
-                Clipboard.SetText(text);
+                Clipboard.SetDataObject(text, true, 5, 15);
                 var inputs = new Input[4];
                 inputs[0].type = 1; inputs[0].data.keyboard.key = 0x11; // Ctrl down
                 inputs[1].type = 1; inputs[1].data.keyboard.key = 0x56; // V down
                 inputs[2].type = 1; inputs[2].data.keyboard.key = 0x56; inputs[2].data.keyboard.flags = 2;
                 inputs[3].type = 1; inputs[3].data.keyboard.key = 0x11; inputs[3].data.keyboard.flags = 2;
                 SendInput(4, inputs, Marshal.SizeOf(typeof(Input)));
-                System.Threading.Thread.Sleep(45);
-                if (backupText != null) Clipboard.SetText(backupText);
+                System.Threading.Thread.Sleep(120);
+                if (backupText != null) Clipboard.SetDataObject(backupText, true, 5, 15);
                 else Clipboard.Clear();
               } catch { } finally {
                 suppressClipboard = false;

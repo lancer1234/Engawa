@@ -28,10 +28,16 @@ namespace RemoteInputBridge {
     readonly int selfPid = Process.GetCurrentProcess().Id;
     readonly AutomationFocusChangedEventHandler handler;
     readonly object syncLock = new object();
+    readonly object applySignalLock = new object();
     AutomationElement currentElement;
     string currentSessionId = "";
     string lastSentText = "";
     bool currentIsChromium;
+    bool cursorKnownAtEnd;
+    string pendingSessionId;
+    string pendingText;
+    bool hasPendingUpdate;
+    bool workerRunning;
     System.Threading.Timer debounceTimer;
     bool disposed;
 
@@ -136,6 +142,7 @@ namespace RemoteInputBridge {
           currentSessionId = sessionId;
           lastSentText = text;
           currentIsChromium = isChromium;
+          cursorKnownAtEnd = string.IsNullOrEmpty(text);
         }
 
         var info = new FocusFieldInfo {
@@ -165,9 +172,56 @@ namespace RemoteInputBridge {
 
     public bool ApplyRemoteText(string sessionId, string newText, out string error) {
       error = null;
+      lock (syncLock) {
+        if (currentElement == null || (!string.IsNullOrEmpty(sessionId) && sessionId != currentSessionId)) {
+          error = "輸入框焦點已切換";
+          return false;
+        }
+      }
+
+      if (newText == null) newText = "";
+      newText = newText.Replace("\r\n", "\n");
+
+      bool startWorker = false;
+      lock (applySignalLock) {
+        pendingSessionId = sessionId;
+        pendingText = newText;
+        hasPendingUpdate = true;
+        if (!workerRunning) {
+          workerRunning = true;
+          startWorker = true;
+        }
+      }
+      if (startWorker) {
+        ThreadPool.QueueUserWorkItem(_ => ProcessPendingUpdates());
+      }
+      return true;
+    }
+
+    void ProcessPendingUpdates() {
+      while (!disposed) {
+        string sid;
+        string targetText;
+        lock (applySignalLock) {
+          if (!hasPendingUpdate) {
+            workerRunning = false;
+            return;
+          }
+          sid = pendingSessionId;
+          targetText = pendingText;
+          hasPendingUpdate = false;
+        }
+        string err;
+        ApplySingleUpdate(sid, targetText, out err);
+      }
+    }
+
+    bool ApplySingleUpdate(string sessionId, string newText, out string error) {
+      error = null;
       AutomationElement el;
       string prevText;
       bool isChromium;
+      bool atEnd;
       lock (syncLock) {
         if (currentElement == null || (!string.IsNullOrEmpty(sessionId) && sessionId != currentSessionId)) {
           error = "輸入框焦點已切換";
@@ -176,10 +230,10 @@ namespace RemoteInputBridge {
         el = currentElement;
         prevText = lastSentText ?? "";
         isChromium = currentIsChromium;
+        atEnd = cursorKnownAtEnd;
       }
 
-      if (newText == null) newText = "";
-      newText = newText.Replace("\r\n", "\n");
+      if (newText == prevText) return true;
 
       try {
         // For native Win32/WPF inputs (non-Chromium), try ValuePattern.SetValue first and verify.
@@ -188,7 +242,12 @@ namespace RemoteInputBridge {
           var vp = (ValuePattern)vpObj;
           if (!vp.Current.IsReadOnly) {
             vp.SetValue(newText);
-            lock (syncLock) { lastSentText = newText; }
+            lock (syncLock) {
+              if (currentElement == el) {
+                lastSentText = newText;
+                cursorKnownAtEnd = true;
+              }
+            }
             return true;
           }
         }
@@ -200,24 +259,37 @@ namespace RemoteInputBridge {
         }
         try { el.SetFocus(); } catch { }
 
-        if (newText.StartsWith(prevText, StringComparison.Ordinal)) {
+        if (atEnd && newText.StartsWith(prevText, StringComparison.Ordinal)) {
           string append = newText.Substring(prevText.Length);
           if (append.Length > 0) PasteOrTypeText(append);
-        } else if (prevText.StartsWith(newText, StringComparison.Ordinal)) {
-          int backspaces = prevText.Length - newText.Length;
-          SendVirtualKeyRepeats(0x08, backspaces);
+        } else if (atEnd && prevText.StartsWith(newText, StringComparison.Ordinal)) {
+          int backspaces = CountTextElements(prevText, newText.Length);
+          if (backspaces > 0) SendVirtualKeyRepeats(0x08, backspaces);
         } else {
           SendCtrlA();
-          Thread.Sleep(25);
+          Thread.Sleep(45);
           if (newText.Length > 0) PasteOrTypeText(newText);
           else SendVirtualKeyRepeats(0x08, 1);
         }
-        lock (syncLock) { lastSentText = newText; }
+        lock (syncLock) {
+          if (currentElement == el) {
+            lastSentText = newText;
+            cursorKnownAtEnd = true;
+          }
+        }
         return true;
       } catch (Exception ex) {
         error = ex.Message;
         return false;
       }
+    }
+
+    static int CountTextElements(string s, int startIndex) {
+      int count = 0;
+      for (int i = startIndex; i < s.Length; i++) {
+        if (!char.IsLowSurrogate(s[i])) count++;
+      }
+      return count;
     }
 
     void PasteOrTypeText(string text) {

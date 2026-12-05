@@ -136,14 +136,19 @@ function connect() {
   ws.onmessage = (ev) => {
     const msg = JSON.parse(ev.data);
     if (msg.type === "focus") {
+      const prevSid = sessionId;
       sessionId = msg.sessionId || "";
+      if (prevSid !== sessionId && sendTimer) { clearTimeout(sendTimer); sendTimer = null; }
       if (msg.isEditable) {
         appName.textContent = msg.appName || "Windows";
         fieldName.textContent = msg.fieldName || "文字輸入框";
-        suppressInput = true;
-        editor.value = msg.text || "";
+        const nextText = msg.text || "";
+        if (prevSid !== sessionId || editor.value !== nextText) {
+          suppressInput = true;
+          editor.value = nextText;
+          suppressInput = false;
+        }
         editor.disabled = false;
-        suppressInput = false;
       } else {
         appName.textContent = "未聚焦輸入框";
         fieldName.textContent = "請在 Windows 上點擊任意輸入框";
@@ -154,17 +159,33 @@ function connect() {
     }
   };
 }
-editor.addEventListener("input", () => {
-  if (suppressInput || !ws || ws.readyState !== 1 || !sessionId) return;
+let isComposing = false, sendTimer = null;
+function sendNow() {
+  if (sendTimer) { clearTimeout(sendTimer); sendTimer = null; }
+  if (!ws || ws.readyState !== 1 || !sessionId) return;
   ws.send(JSON.stringify({ type: "update", sessionId, text: editor.value }));
+}
+function scheduleSend() {
+  if (sendTimer) clearTimeout(sendTimer);
+  sendTimer = setTimeout(sendNow, 40);
+}
+editor.addEventListener("compositionstart", () => { isComposing = true; });
+editor.addEventListener("compositionend", () => {
+  isComposing = false;
+  if (!suppressInput) scheduleSend();
+});
+editor.addEventListener("input", () => {
+  if (suppressInput || isComposing || !ws || ws.readyState !== 1 || !sessionId) return;
+  scheduleSend();
 });
 document.getElementById("btnClear").onclick = () => {
   if (!sessionId) return;
   editor.value = "";
-  ws.send(JSON.stringify({ type: "update", sessionId, text: "" }));
+  sendNow();
   editor.focus();
 };
 document.getElementById("btnEnter").onclick = () => {
+  sendNow();
   if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "key", key: "enter" }));
 };
 connect();
