@@ -30,7 +30,7 @@ namespace RemoteInputBridge {
     [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
 
     const int Port = 19845;
-    const string AppVersion = "1.4.2";
+    const string AppVersion = "1.4.3";
     const int PushHotkeyId = 0x5249;
     const int WM_CLIPBOARDUPDATE = 0x031D;
     const int MaxClipboardItems = 20;
@@ -228,6 +228,7 @@ namespace RemoteInputBridge {
       ReloadApns(false);
       uia.Start();
       media.MediaChanged += info => { if (ws != null) ws.BroadcastMedia(info); };
+      media.DiagnosticLog = msg => SafeUI(() => Log(msg));
       media.Start();
       UpdateConnectionUi();
       Log(L("伺服器已啟動於連接埠 " + Port + "（Token=" + pairingToken + "，UDP 探索埠 " + LanDiscoveryResponder.DiscoveryPort + "）",

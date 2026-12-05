@@ -45,6 +45,7 @@ namespace RemoteInputBridge {
     long lastSeekTicks;
 
     public event Action<MediaStateInfo> MediaChanged;
+    public Action<string> DiagnosticLog;
 
     public void SetHasClients(bool active) {
       hasClients = active;
@@ -209,22 +210,27 @@ namespace RemoteInputBridge {
               var tl = session.GetTimelineProperties();
               double start = tl != null ? tl.StartTime.TotalSeconds : 0;
               long ticks = (long)((start + targetSec) * 10000000.0);
+              if (tl != null && tl.MaxSeekTime > tl.MinSeekTime) {
+                long minT = tl.MinSeekTime.Ticks;
+                long maxT = tl.MaxSeekTime.Ticks;
+                if (ticks < minT) ticks = minT;
+                if (ticks > maxT) ticks = maxT;
+              }
               bool ok = AwaitOp(session.TryChangePlaybackPositionAsync(ticks), 1200);
               if (!ok) {
                 Thread.Sleep(150);
-                AwaitOp(session.TryChangePlaybackPositionAsync(ticks), 1200);
+                ok = AwaitOp(session.TryChangePlaybackPositionAsync(ticks), 1200);
+              }
+              if (!ok && DiagnosticLog != null) {
+                DiagnosticLog(string.Format("SMTC seek failed (target={0:F1}s)", targetSec));
               }
             }
           }
           Interlocked.Exchange(ref lastSeekTicks, DateTime.UtcNow.Ticks);
-          Thread.Sleep(130);
-          bool more;
-          lock (seekLock) { more = hasPendingSeek; }
-          if (!more) {
-            Thread.Sleep(350);
-            PollOnce(false);
-          }
-        } catch { }
+          Thread.Sleep(80);
+        } catch (Exception ex) {
+          if (DiagnosticLog != null) DiagnosticLog("SMTC seek error: " + ex.Message);
+        }
       }
     }
 
