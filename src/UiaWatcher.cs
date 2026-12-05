@@ -33,12 +33,20 @@ namespace RemoteInputBridge {
     string currentSessionId = "";
     string lastSentText = "";
     bool currentIsChromium;
+    bool currentHasWritableValue;
+    bool currentHasTextPattern;
+    string currentAppName = "";
+    string currentFieldName = "";
+    int currentPid;
+    IntPtr currentHwnd;
     bool cursorKnownAtEnd;
     string pendingSessionId;
     string pendingText;
     bool hasPendingUpdate;
     bool workerRunning;
+    long lastRemoteApplyTicks;
     System.Threading.Timer debounceTimer;
+    System.Threading.Timer pollTimer;
     bool disposed;
 
     public event Action<FocusFieldInfo> FocusChanged;
@@ -51,6 +59,7 @@ namespace RemoteInputBridge {
     public void Start() {
       Automation.AddAutomationFocusChangedEventHandler(handler);
       debounceTimer = new System.Threading.Timer(_ => InspectFocused(), null, 300, Timeout.Infinite);
+      pollTimer = new System.Threading.Timer(_ => PollCurrentElementText(), null, 600, 380);
     }
 
     void OnAutomationFocusChanged(object sender, AutomationFocusChangedEventArgs e) {
@@ -143,6 +152,12 @@ namespace RemoteInputBridge {
           currentSessionId = sessionId;
           lastSentText = text;
           currentIsChromium = isChromium;
+          currentHasWritableValue = hasWritableValue;
+          currentHasTextPattern = hasTextPattern;
+          currentAppName = appName;
+          currentFieldName = fieldName;
+          currentPid = pid;
+          currentHwnd = hwnd;
           cursorKnownAtEnd = string.IsNullOrEmpty(text);
         }
 
@@ -168,6 +183,86 @@ namespace RemoteInputBridge {
       }
       if (FocusChanged != null) {
         FocusChanged(new FocusFieldInfo { SessionId = "", IsEditable = false, AppName = "", FieldName = "", Text = "" });
+      }
+    }
+
+    void PollCurrentElementText() {
+      if (disposed) return;
+      lock (applySignalLock) {
+        if (workerRunning || hasPendingUpdate) return;
+      }
+      if ((DateTime.UtcNow.Ticks - Interlocked.Read(ref lastRemoteApplyTicks)) < TimeSpan.FromMilliseconds(700).Ticks) return;
+
+      AutomationElement el;
+      string sid, prev, appName, fieldName;
+      bool hasVal, hasTxt;
+      int pid;
+      IntPtr hwnd;
+      lock (syncLock) {
+        el = currentElement;
+        sid = currentSessionId;
+        prev = lastSentText ?? "";
+        hasVal = currentHasWritableValue;
+        hasTxt = currentHasTextPattern;
+        appName = currentAppName;
+        fieldName = currentFieldName;
+        pid = currentPid;
+        hwnd = currentHwnd;
+      }
+      if (el == null || string.IsNullOrEmpty(sid)) return;
+
+      try {
+        string text = null;
+        if (hasVal) {
+          object vpObj = null;
+          if (el.TryGetCurrentPattern(ValuePattern.Pattern, out vpObj)) {
+            text = ((ValuePattern)vpObj).Current.Value ?? "";
+          }
+        } else if (hasTxt) {
+          object tpObj = null;
+          if (el.TryGetCurrentPattern(TextPattern.Pattern, out tpObj)) {
+            text = ((TextPattern)tpObj).DocumentRange.GetText(16384) ?? "";
+          }
+        }
+        if (text == null) return;
+        text = text.Replace("\r\n", "\n").TrimEnd('\r', '\n');
+        if (string.Equals(text, prev, StringComparison.Ordinal)) return;
+
+        lock (applySignalLock) {
+          if (workerRunning || hasPendingUpdate) return;
+        }
+        if ((DateTime.UtcNow.Ticks - Interlocked.Read(ref lastRemoteApplyTicks)) < TimeSpan.FromMilliseconds(700).Ticks) return;
+
+        lock (syncLock) {
+          if (currentElement != el || currentSessionId != sid) return;
+          lastSentText = text;
+          cursorKnownAtEnd = false;
+        }
+
+        if (FocusChanged != null) {
+          FocusChanged(new FocusFieldInfo {
+            SessionId = sid,
+            IsEditable = true,
+            AppName = appName,
+            FieldName = fieldName,
+            Text = text,
+            ProcessId = pid,
+            WindowHandle = hwnd
+          });
+        }
+      } catch (ElementNotAvailableException) {
+        lock (syncLock) {
+          if (currentElement == el) {
+            currentElement = null;
+            currentSessionId = "";
+          } else {
+            return;
+          }
+        }
+        if (FocusChanged != null) {
+          FocusChanged(new FocusFieldInfo { SessionId = "", IsEditable = false, AppName = "", FieldName = "", Text = "" });
+        }
+      } catch {
       }
     }
 
@@ -236,6 +331,7 @@ namespace RemoteInputBridge {
 
       if (newText == prevText) return true;
 
+      Interlocked.Exchange(ref lastRemoteApplyTicks, DateTime.UtcNow.Ticks);
       try {
         // For native Win32/WPF inputs (non-Chromium), try ValuePattern.SetValue first and verify.
         object vpObj = null;
@@ -278,6 +374,7 @@ namespace RemoteInputBridge {
             cursorKnownAtEnd = true;
           }
         }
+        Interlocked.Exchange(ref lastRemoteApplyTicks, DateTime.UtcNow.Ticks);
         return true;
       } catch (Exception ex) {
         error = ex.Message;
@@ -344,6 +441,7 @@ namespace RemoteInputBridge {
     public void Dispose() {
       disposed = true;
       if (debounceTimer != null) debounceTimer.Dispose();
+      if (pollTimer != null) pollTimer.Dispose();
       try { Automation.RemoveAutomationFocusChangedEventHandler(handler); } catch { }
     }
   }

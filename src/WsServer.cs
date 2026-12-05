@@ -63,6 +63,7 @@ namespace RemoteInputBridge {
       ClientConn conn = null;
       try {
         tcp.NoDelay = true;
+        tcp.ReceiveTimeout = 5000;
         stream = tcp.GetStream();
         string header = ReadHttpHeader(stream);
         if (string.IsNullOrEmpty(header)) { tcp.Close(); return; }
@@ -108,6 +109,7 @@ namespace RemoteInputBridge {
         lock (clientsLock) clients.Add(conn);
         if (ClientCountChanged != null) ClientCountChanged(ClientCount);
 
+        tcp.ReceiveTimeout = 0;
         ReadWsFrames(conn);
       } catch {
       } finally {

@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Specialized;
 using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
+using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
@@ -27,6 +29,7 @@ namespace RemoteInputBridge {
     [DllImport("user32.dll", SetLastError = true)] static extern bool RemoveClipboardFormatListener(IntPtr hwnd);
 
     const int Port = 19845;
+    const string AppVersion = "1.3.0";
     const int PushHotkeyId = 0x5249;
     const int WM_CLIPBOARDUPDATE = 0x031D;
     const int MaxClipboardItems = 20;
@@ -167,6 +170,10 @@ namespace RemoteInputBridge {
       };
       Controls.Add(btnRefreshIp);
 
+      var btnCheckUpdate = MakeButton(L("檢查更新", "Check Updates"), 486, 376, 172, 32, Color.FromArgb(52, 52, 62));
+      btnCheckUpdate.Click += delegate { CheckForUpdates(true); };
+      Controls.Add(btnCheckUpdate);
+
       tray.Text = "RemoteInputBridge";
       tray.Icon = SystemIcons.Application;
       tray.Visible = true;
@@ -286,6 +293,7 @@ namespace RemoteInputBridge {
             BeginInvoke((Action)delegate {
               string backupText = null;
               Image backupImage = null;
+              StringCollection backupFiles = null;
               try {
                 suppressClearTimer.Stop();
                 suppressClipboard = true;
@@ -293,6 +301,8 @@ namespace RemoteInputBridge {
                   backupText = Clipboard.GetText();
                 } else if (Clipboard.ContainsImage()) {
                   try { backupImage = Clipboard.GetImage(); } catch { }
+                } else if (Clipboard.ContainsFileDropList()) {
+                  try { backupFiles = Clipboard.GetFileDropList(); } catch { }
                 }
                 Clipboard.SetDataObject(text, true, 5, 15);
                 var inputs = new Input[4];
@@ -306,6 +316,8 @@ namespace RemoteInputBridge {
                   Clipboard.SetDataObject(backupText, true, 5, 15);
                 } else if (backupImage != null) {
                   Clipboard.SetImage(backupImage);
+                } else if (backupFiles != null && backupFiles.Count > 0) {
+                  Clipboard.SetFileDropList(backupFiles);
                 }
               } catch { } finally {
                 if (backupImage != null) backupImage.Dispose();
@@ -386,6 +398,54 @@ namespace RemoteInputBridge {
       string devState = !string.IsNullOrEmpty(apnsCfg.DeviceToken) ? "DeviceToken ✓" : L("無 DeviceToken", "No DeviceToken");
       string actState = !string.IsNullOrEmpty(apnsCfg.ActivityToken) ? "LiveActivity ✓" : L("無 LiveActivity", "No LiveActivity");
       lblApns.Text = string.Format("{0} · {1} · {2}", p8State, devState, actState);
+    }
+
+    void CheckForUpdates(bool userTriggered) {
+      ThreadPool.QueueUserWorkItem(_ => {
+        try {
+          ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | SecurityProtocolType.Tls;
+          var req = (HttpWebRequest)WebRequest.Create("https://api.github.com/repos/lancer1234/RemoteInputBridge/releases/latest");
+          req.UserAgent = "RemoteInputBridge/" + AppVersion;
+          req.Timeout = 5000;
+          using (var resp = (HttpWebResponse)req.GetResponse())
+          using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8)) {
+            string json = sr.ReadToEnd();
+            string tag = ReadJsonStr(json, "tag_name");
+            if (string.IsNullOrEmpty(tag)) return;
+            string remoteVer = tag.TrimStart('v', 'V');
+            Version vRemote, vLocal;
+            if (Version.TryParse(remoteVer, out vRemote) && Version.TryParse(AppVersion, out vLocal) && vRemote > vLocal) {
+              string url = "https://github.com/lancer1234/RemoteInputBridge/releases/tag/" + tag;
+              SafeUI(() => {
+                Log(L("發現新版本 " + tag + "：", "New version available (" + tag + "): ") + url);
+                if (userTriggered) {
+                  var res = MessageBox.Show(
+                    L("發現新版本 " + tag + "（目前為 v" + AppVersion + "）。\n是否前往 GitHub 下載更新？",
+                      "New version " + tag + " is available (current: v" + AppVersion + ").\nOpen the GitHub Releases page?"),
+                    "RemoteInputBridge",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Information
+                  );
+                  if (res == DialogResult.Yes) {
+                    try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
+                  }
+                }
+              });
+            } else if (userTriggered) {
+              SafeUI(() => MessageBox.Show(
+                L("目前已經是最新版本（v" + AppVersion + "）。", "You are already on the latest version (v" + AppVersion + ")."),
+                "RemoteInputBridge",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information
+              ));
+            }
+          }
+        } catch (Exception ex) {
+          if (userTriggered) {
+            SafeUI(() => Log(L("檢查更新失敗：" + ex.Message, "Update check failed: " + ex.Message)));
+          }
+        }
+      });
     }
 
     void SendTestPush() {

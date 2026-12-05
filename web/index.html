@@ -85,6 +85,53 @@ const appName = document.getElementById("appName");
 const fieldName = document.getElementById("fieldName");
 const editor = document.getElementById("editor");
 const clipList = document.getElementById("clipList");
+const isZh = (navigator.language || "").toLowerCase().startsWith("zh");
+const T = isZh ? {
+  title: "RemoteInputBridge · 電腦同步輸入",
+  connecting: "連線中…",
+  connected: "已連線至 Windows",
+  reconnecting: "已斷線，重連中…",
+  tabInput: "同步輸入",
+  tabClip: "Windows 剪貼簿",
+  waitApp: "等待電腦焦點",
+  waitField: "請在 Windows 上點擊任意輸入框",
+  noFocusApp: "未聚焦輸入框",
+  placeholder: "在電腦點擊輸入框後，這裡即可即時輸入與編輯…",
+  clear: "清空",
+  enter: "送出 Enter",
+  clipEmpty: "在 Windows 複製文字後，會即時顯示在這裡",
+  copy: "複製",
+  copied: "已複製 ✓",
+  defaultField: "文字輸入框"
+} : {
+  title: "RemoteInputBridge · Wireless Sync",
+  connecting: "Connecting…",
+  connected: "Connected to Windows",
+  reconnecting: "Disconnected, reconnecting…",
+  tabInput: "Sync Input",
+  tabClip: "Windows Clipboard",
+  waitApp: "Waiting for PC focus",
+  waitField: "Click any text field on Windows",
+  noFocusApp: "No active text field",
+  placeholder: "Click a text field on Windows to type & edit live…",
+  clear: "Clear",
+  enter: "Send Enter",
+  clipEmpty: "Text copied on Windows will appear here",
+  copy: "Copy",
+  copied: "Copied ✓",
+  defaultField: "Text Field"
+};
+document.title = T.title;
+connText.textContent = T.connecting;
+document.querySelector('[data-tab="input"]').textContent = T.tabInput;
+document.querySelector('[data-tab="clip"]').textContent = T.tabClip;
+appName.textContent = T.waitApp;
+fieldName.textContent = T.waitField;
+editor.placeholder = T.placeholder;
+document.getElementById("btnClear").textContent = T.clear;
+document.getElementById("btnEnter").textContent = T.enter;
+document.querySelector(".clip-empty").textContent = T.clipEmpty;
+
 let ws, sessionId = "", suppressInput = false;
 
 document.querySelectorAll(".tab").forEach(tab => {
@@ -97,7 +144,7 @@ document.querySelectorAll(".tab").forEach(tab => {
 
 function renderClipboard(items) {
   if (!items || !items.length) {
-    clipList.innerHTML = '<div class="clip-empty">在 Windows 複製文字後，會即時顯示在這裡</div>';
+    clipList.innerHTML = `<div class="clip-empty">${T.clipEmpty}</div>`;
     return;
   }
   clipList.innerHTML = "";
@@ -109,17 +156,17 @@ function renderClipboard(items) {
     span.textContent = txt;
     const btn = document.createElement("button");
     btn.className = "clip-btn";
-    btn.textContent = "複製";
+    btn.textContent = T.copy;
     btn.onclick = async () => {
       try {
         await navigator.clipboard.writeText(txt);
-        btn.textContent = "已複製 ✓";
-        setTimeout(() => btn.textContent = "複製", 1500);
+        btn.textContent = T.copied;
+        setTimeout(() => btn.textContent = T.copy, 1500);
       } catch {
         const ta = document.createElement("textarea");
         ta.value = txt; document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove();
-        btn.textContent = "已複製 ✓";
-        setTimeout(() => btn.textContent = "複製", 1500);
+        btn.textContent = T.copied;
+        setTimeout(() => btn.textContent = T.copy, 1500);
       }
     };
     row.appendChild(span);
@@ -131,8 +178,8 @@ function renderClipboard(items) {
 function connect() {
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   ws = new WebSocket(`${proto}//${location.host}/ws?token=${encodeURIComponent(token)}`);
-  ws.onopen = () => { dot.classList.add("on"); connText.textContent = "已連線至 Windows"; };
-  ws.onclose = () => { dot.classList.remove("on"); connText.textContent = "已斷線，重連中…"; setTimeout(connect, 1500); };
+  ws.onopen = () => { dot.classList.add("on"); connText.textContent = T.connected; };
+  ws.onclose = () => { dot.classList.remove("on"); connText.textContent = T.reconnecting; setTimeout(connect, 1500); };
   ws.onmessage = (ev) => {
     const msg = JSON.parse(ev.data);
     if (msg.type === "focus") {
@@ -141,7 +188,7 @@ function connect() {
       if (prevSid !== sessionId && sendTimer) { clearTimeout(sendTimer); sendTimer = null; }
       if (msg.isEditable) {
         appName.textContent = msg.appName || "Windows";
-        fieldName.textContent = msg.fieldName || "文字輸入框";
+        fieldName.textContent = msg.fieldName || T.defaultField;
         const nextText = msg.text || "";
         if (prevSid !== sessionId || editor.value !== nextText) {
           suppressInput = true;
@@ -150,8 +197,8 @@ function connect() {
         }
         editor.disabled = false;
       } else {
-        appName.textContent = "未聚焦輸入框";
-        fieldName.textContent = "請在 Windows 上點擊任意輸入框";
+        appName.textContent = T.noFocusApp;
+        fieldName.textContent = T.waitField;
         editor.disabled = true;
       }
     } else if (msg.type === "clipboard") {
