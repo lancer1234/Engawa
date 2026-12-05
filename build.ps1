@@ -22,4 +22,18 @@ $wpf = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\WPF'
 
 if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
 Copy-Item (Join-Path $root 'web\index.html') -Destination (Join-Path $outDir 'web\index.html') -Force
-Get-Item (Join-Path $outDir 'RemoteInputBridge.exe') | Select-Object FullName, Length
+
+# Build standalone installer (embeds RemoteInputBridge.exe inside RemoteInputBridge-Setup.exe)
+$setupSrc = Join-Path $root 'src\Setup.cs'
+if (Test-Path $setupSrc) {
+  & $csc /nologo /codepage:65001 /target:winexe `
+    "/out:$(Join-Path $outDir 'RemoteInputBridge-Setup.exe')" `
+    "/resource:$(Join-Path $outDir 'RemoteInputBridge.exe'),RemoteInputBridge.exe" `
+    /r:System.Windows.Forms.dll `
+    /r:System.Drawing.dll `
+    /r:Microsoft.CSharp.dll `
+    $setupSrc
+  if ($LASTEXITCODE -ne 0) { throw 'Setup build failed' }
+}
+
+Get-Item (Join-Path $outDir 'RemoteInputBridge*.exe') | Select-Object FullName, Length
