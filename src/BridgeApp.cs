@@ -30,7 +30,7 @@ namespace RemoteInputBridge {
     [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
 
     const int Port = 19845;
-    const string AppVersion = "1.4.4";
+    const string AppVersion = "1.4.5";
     const int PushHotkeyId = 0x5249;
     const int WM_CLIPBOARDUPDATE = 0x031D;
     const int MaxClipboardItems = 20;
@@ -57,6 +57,7 @@ namespace RemoteInputBridge {
     readonly System.Windows.Forms.Timer suppressClearTimer = new System.Windows.Forms.Timer();
     readonly System.Windows.Forms.Timer clipPollTimer = new System.Windows.Forms.Timer();
     uint lastClipboardSeq;
+    uint pendingEmptySeq;
     readonly object liveActivityLock = new object();
     System.Threading.Timer liveActivityDebounceTimer;
     string pendingLaApp = "";
@@ -629,7 +630,9 @@ namespace RemoteInputBridge {
 
     protected override void WndProc(ref Message m) {
       if (m.Msg == WM_CLIPBOARDUPDATE) {
-        CaptureClipboard(true);
+        if (!suppressClipboard) {
+          BeginInvoke((Action)delegate { CaptureClipboard(true); });
+        }
         return;
       }
       if (m.Msg == 0x312 && m.WParam.ToInt32() == PushHotkeyId) {
@@ -641,31 +644,33 @@ namespace RemoteInputBridge {
 
     void CaptureClipboard(bool broadcast) {
       if (suppressClipboard) return;
-      lastClipboardSeq = GetClipboardSequenceNumber();
-      for (int attempt = 0; attempt < 5; attempt++) {
-        try {
-          if (!Clipboard.ContainsText()) {
-            if (attempt < 3) { Thread.Sleep(35); continue; }
-            return;
+      uint seq = GetClipboardSequenceNumber();
+      try {
+        if (!Clipboard.ContainsText()) {
+          // Give delayed-render / two-step copy apps one poll cycle before marking non-text seq handled.
+          if (pendingEmptySeq == seq) {
+            lastClipboardSeq = seq;
+            pendingEmptySeq = 0;
+          } else {
+            pendingEmptySeq = seq;
           }
-          string text = Clipboard.GetText();
-          if (string.IsNullOrWhiteSpace(text) || text.Length > 65536) return;
-          lastClipboardSeq = GetClipboardSequenceNumber();
-          List<string> snap;
-          lock (clipboardItems) {
-            if (clipboardItems.Count > 0 && clipboardItems[0] == text) return;
-            clipboardItems.Remove(text);
-            clipboardItems.Insert(0, text);
-            if (clipboardItems.Count > MaxClipboardItems) clipboardItems.RemoveRange(MaxClipboardItems, clipboardItems.Count - MaxClipboardItems);
-            snap = new List<string>(clipboardItems);
-          }
-          if (broadcast && ws != null) ws.BroadcastClipboard(snap);
-          return;
-        } catch (ExternalException) {
-          Thread.Sleep(35);
-        } catch {
           return;
         }
+        pendingEmptySeq = 0;
+        string text = Clipboard.GetText();
+        lastClipboardSeq = seq;
+        if (string.IsNullOrWhiteSpace(text) || text.Length > 65536) return;
+        List<string> snap;
+        lock (clipboardItems) {
+          if (clipboardItems.Count > 0 && clipboardItems[0] == text) return;
+          clipboardItems.Remove(text);
+          clipboardItems.Insert(0, text);
+          if (clipboardItems.Count > MaxClipboardItems) clipboardItems.RemoveRange(MaxClipboardItems, clipboardItems.Count - MaxClipboardItems);
+          snap = new List<string>(clipboardItems);
+        }
+        if (broadcast && ws != null) ws.BroadcastClipboard(snap);
+      } catch {
+        // Leave lastClipboardSeq unchanged so clipPollTimer retries cleanly without blocking WndProc.
       }
     }
 
