@@ -29,7 +29,7 @@ namespace RemoteInputBridge {
     [DllImport("user32.dll", SetLastError = true)] static extern bool RemoveClipboardFormatListener(IntPtr hwnd);
 
     const int Port = 19845;
-    const string AppVersion = "1.3.1";
+    const string AppVersion = "1.3.2";
     const int PushHotkeyId = 0x5249;
     const int WM_CLIPBOARDUPDATE = 0x031D;
     const int MaxClipboardItems = 20;
@@ -56,6 +56,8 @@ namespace RemoteInputBridge {
     System.Threading.Timer liveActivityDebounceTimer;
     string pendingLaApp = "";
     string pendingLaField = "";
+    string lastPushedLaApp = null;
+    string lastPushedLaField = null;
     volatile bool suppressClipboard;
     FocusFieldInfo lastEditableFocus;
 
@@ -166,6 +168,7 @@ namespace RemoteInputBridge {
       var btnRefreshIp = MakeButton(L("刷新 IP", "Refresh IP"), 356, 376, 106, 32, Color.FromArgb(52, 52, 62));
       btnRefreshIp.Click += delegate {
         UpdateConnectionUi();
+        if (discovery != null) discovery.SendMdnsAnnouncement(120);
         Log(L("已重新偵測區網 IP：" + GetLocalIPv4(), "Refreshed local IP: " + GetLocalIPv4()));
       };
       Controls.Add(btnRefreshIp);
@@ -271,7 +274,14 @@ namespace RemoteInputBridge {
       ws.ApnsTokenReceived += (devToken, actToken, sandbox) => {
         bool changed = false;
         if (!string.IsNullOrEmpty(devToken) && devToken != apnsCfg.DeviceToken) { apnsCfg.DeviceToken = devToken; changed = true; }
-        if (!string.IsNullOrEmpty(actToken) && actToken != apnsCfg.ActivityToken) { apnsCfg.ActivityToken = actToken; changed = true; }
+        if (!string.IsNullOrEmpty(actToken) && actToken != apnsCfg.ActivityToken) {
+          apnsCfg.ActivityToken = actToken;
+          changed = true;
+          lock (liveActivityLock) {
+            lastPushedLaApp = null;
+            lastPushedLaField = null;
+          }
+        }
         if (sandbox.HasValue && apnsCfg.UseSandbox != sandbox.Value) { apnsCfg.UseSandbox = sandbox.Value; changed = true; }
         if (changed) SaveState();
         SafeUI(() => {
@@ -347,9 +357,16 @@ namespace RemoteInputBridge {
     }
 
     void QueueLiveActivityUpdate(string appName, string fieldName) {
+      string nextApp = appName ?? "";
+      string nextField = fieldName ?? "";
       lock (liveActivityLock) {
-        pendingLaApp = appName ?? "";
-        pendingLaField = fieldName ?? "";
+        // Ignore text-only polling events where the focused app/field label has not changed.
+        if (string.Equals(nextApp, lastPushedLaApp, StringComparison.Ordinal) &&
+            string.Equals(nextField, lastPushedLaField, StringComparison.Ordinal)) {
+          return;
+        }
+        pendingLaApp = nextApp;
+        pendingLaField = nextField;
       }
       if (liveActivityDebounceTimer != null) {
         liveActivityDebounceTimer.Change(300, Timeout.Infinite);
@@ -361,6 +378,12 @@ namespace RemoteInputBridge {
       lock (liveActivityLock) {
         app = pendingLaApp;
         field = pendingLaField;
+        if (string.Equals(app, lastPushedLaApp, StringComparison.Ordinal) &&
+            string.Equals(field, lastPushedLaField, StringComparison.Ordinal)) {
+          return;
+        }
+        lastPushedLaApp = app;
+        lastPushedLaField = field;
       }
       if (!apnsCfg.IsReady || string.IsNullOrEmpty(apnsCfg.ActivityToken)) return;
       ThreadPool.QueueUserWorkItem(_ => {

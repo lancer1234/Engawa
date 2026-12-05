@@ -128,13 +128,14 @@ namespace RemoteInputBridge {
         }
 
         string text = "";
+        bool readFromTextPattern = false;
         if (hasWritableValue) {
           text = ((ValuePattern)vpObj).Current.Value ?? "";
         } else if (hasTextPattern) {
+          readFromTextPattern = true;
           try { text = ((TextPattern)tpObj).DocumentRange.GetText(16384) ?? ""; } catch { }
         }
-        // Normalize CRLF -> LF for consistent comparison with iOS/Web textarea
-        text = text.Replace("\r\n", "\n").TrimEnd('\r', '\n');
+        text = NormalizeReadText(text, readFromTextPattern);
 
         string appName = "Unknown";
         try { appName = Process.GetProcessById(pid).ProcessName; } catch { }
@@ -213,20 +214,29 @@ namespace RemoteInputBridge {
 
       try {
         string text = null;
+        bool readFromTextPattern = false;
         if (hasVal) {
           object vpObj = null;
           if (el.TryGetCurrentPattern(ValuePattern.Pattern, out vpObj)) {
             text = ((ValuePattern)vpObj).Current.Value ?? "";
           }
         } else if (hasTxt) {
+          readFromTextPattern = true;
           object tpObj = null;
           if (el.TryGetCurrentPattern(TextPattern.Pattern, out tpObj)) {
             text = ((TextPattern)tpObj).DocumentRange.GetText(16384) ?? "";
           }
         }
         if (text == null) return;
-        text = text.Replace("\r\n", "\n").TrimEnd('\r', '\n');
+        text = NormalizeReadText(text, readFromTextPattern);
         if (string.Equals(text, prev, StringComparison.Ordinal)) return;
+
+        // Avoid snapping back a trailing newline right after a remote phone edit if the control omits it.
+        if (prev.EndsWith("\n", StringComparison.Ordinal) &&
+            string.Equals(text, prev.TrimEnd('\n'), StringComparison.Ordinal) &&
+            (DateTime.UtcNow.Ticks - Interlocked.Read(ref lastRemoteApplyTicks)) < TimeSpan.FromSeconds(3).Ticks) {
+          return;
+        }
 
         lock (applySignalLock) {
           if (workerRunning || hasPendingUpdate) return;
@@ -380,6 +390,17 @@ namespace RemoteInputBridge {
         error = ex.Message;
         return false;
       }
+    }
+
+    static string NormalizeReadText(string raw, bool fromTextPattern) {
+      if (string.IsNullOrEmpty(raw)) return "";
+      string s = raw.Replace("\r\n", "\n");
+      if (fromTextPattern) {
+        // UIA TextPattern.DocumentRange.GetText() commonly appends a single synthetic trailing CR or LF.
+        if (s.EndsWith("\r", StringComparison.Ordinal)) s = s.Substring(0, s.Length - 1);
+        else if (s.EndsWith("\n", StringComparison.Ordinal)) s = s.Substring(0, s.Length - 1);
+      }
+      return s.Replace('\r', '\n');
     }
 
     static int CountTextElements(string s, int startIndex) {
