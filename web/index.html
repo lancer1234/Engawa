@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>RemoteInputBridge · 電腦同步輸入</title>
+<style>
+:root { color-scheme: dark; }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+body {
+  margin: 0; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  background: #141418; color: #f2f2f7; min-height: 100dvh; display: flex; flex-direction: column;
+  padding: env(safe-area-inset-top) 16px env(safe-area-inset-bottom);
+}
+header { display: flex; align-items: center; justify-content: space-between; padding: 14px 0 10px; }
+.badge { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: #b4b4c0; }
+.dot { width: 9px; height: 9px; border-radius: 50%; background: #ff453a; }
+.dot.on { background: #30d158; box-shadow: 0 0 8px #30d15888; }
+.tabs { display: flex; gap: 6px; background: #1e1e24; padding: 4px; border-radius: 12px; margin-bottom: 12px; }
+.tab { flex: 1; text-align: center; padding: 8px 0; border-radius: 9px; font-size: 14px; font-weight: 600; color: #9a9aa6; cursor: pointer; }
+.tab.active { background: #2c2c36; color: #fff; }
+.panel { display: none; flex: 1; flex-direction: column; }
+.panel.active { display: flex; }
+.target {
+  background: #222228; border: 1px solid #32323c; border-radius: 12px;
+  padding: 12px 14px; margin-bottom: 12px;
+}
+.target-app { font-size: 12px; color: #64a8ff; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+.target-field { font-size: 16px; font-weight: 600; margin-top: 2px; color: #fff; }
+textarea {
+  flex: 1; width: 100%; min-height: 180px; background: #1e1e24; color: #fff;
+  border: 1.5px solid #383844; border-radius: 14px; padding: 14px;
+  font-size: 17px; line-height: 1.5; resize: none; outline: none;
+}
+textarea:focus { border-color: #0a84ff; }
+textarea:disabled { opacity: .45; }
+.actions { display: flex; gap: 10px; padding: 12px 0 16px; }
+button {
+  flex: 1; height: 46px; border: 0; border-radius: 12px; font-size: 15px; font-weight: 600;
+  background: #2c2c34; color: #fff; cursor: pointer;
+}
+button.primary { background: #0a84ff; }
+button:active { opacity: .8; }
+.clip-list { flex: 1; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; padding-bottom: 16px; }
+.clip-item {
+  background: #222228; border: 1px solid #32323c; border-radius: 12px; padding: 12px 14px;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+}
+.clip-text { font-size: 15px; line-height: 1.4; color: #f2f2f7; word-break: break-word; max-height: 6.2em; overflow: hidden; flex: 1; }
+.clip-btn { flex: 0 0 auto; width: auto; height: 34px; padding: 0 14px; font-size: 13px; border-radius: 9px; background: #0a84ff; }
+.clip-empty { text-align: center; color: #8e8e9a; margin-top: 48px; font-size: 14px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="badge"><span id="dot" class="dot"></span><span id="connText">連線中…</span></div>
+  <span style="font-size:12px;color:#8e8e9a">RemoteInputBridge</span>
+</header>
+<div class="tabs">
+  <div class="tab active" data-tab="input">同步輸入</div>
+  <div class="tab" data-tab="clip">Windows 剪貼簿</div>
+</div>
+<div id="panel-input" class="panel active">
+  <div class="target">
+    <div class="target-app" id="appName">等待電腦焦點</div>
+    <div class="target-field" id="fieldName">請在 Windows 上點擊任意輸入框</div>
+  </div>
+  <textarea id="editor" placeholder="在電腦點擊輸入框後，這裡即可即時輸入與編輯…" disabled></textarea>
+  <div class="actions">
+    <button id="btnClear">清空</button>
+    <button id="btnEnter" class="primary">送出 Enter</button>
+  </div>
+</div>
+<div id="panel-clip" class="panel">
+  <div id="clipList" class="clip-list"><div class="clip-empty">在 Windows 複製文字後，會即時顯示在這裡</div></div>
+</div>
+<script>
+const params = new URLSearchParams(location.search);
+const token = params.get("token") || "";
+const dot = document.getElementById("dot");
+const connText = document.getElementById("connText");
+const appName = document.getElementById("appName");
+const fieldName = document.getElementById("fieldName");
+const editor = document.getElementById("editor");
+const clipList = document.getElementById("clipList");
+let ws, sessionId = "", suppressInput = false;
+
+document.querySelectorAll(".tab").forEach(tab => {
+  tab.onclick = () => {
+    document.querySelectorAll(".tab, .panel").forEach(el => el.classList.remove("active"));
+    tab.classList.add("active");
+    document.getElementById("panel-" + tab.dataset.tab).classList.add("active");
+  };
+});
+
+function renderClipboard(items) {
+  if (!items || !items.length) {
+    clipList.innerHTML = '<div class="clip-empty">在 Windows 複製文字後，會即時顯示在這裡</div>';
+    return;
+  }
+  clipList.innerHTML = "";
+  items.forEach(txt => {
+    const row = document.createElement("div");
+    row.className = "clip-item";
+    const span = document.createElement("div");
+    span.className = "clip-text";
+    span.textContent = txt;
+    const btn = document.createElement("button");
+    btn.className = "clip-btn";
+    btn.textContent = "複製";
+    btn.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(txt);
+        btn.textContent = "已複製 ✓";
+        setTimeout(() => btn.textContent = "複製", 1500);
+      } catch {
+        const ta = document.createElement("textarea");
+        ta.value = txt; document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove();
+        btn.textContent = "已複製 ✓";
+        setTimeout(() => btn.textContent = "複製", 1500);
+      }
+    };
+    row.appendChild(span);
+    row.appendChild(btn);
+    clipList.appendChild(row);
+  });
+}
+
+function connect() {
+  const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  ws = new WebSocket(`${proto}//${location.host}/ws?token=${encodeURIComponent(token)}`);
+  ws.onopen = () => { dot.classList.add("on"); connText.textContent = "已連線至 Windows"; };
+  ws.onclose = () => { dot.classList.remove("on"); connText.textContent = "已斷線，重連中…"; setTimeout(connect, 1500); };
+  ws.onmessage = (ev) => {
+    const msg = JSON.parse(ev.data);
+    if (msg.type === "focus") {
+      sessionId = msg.sessionId || "";
+      if (msg.isEditable) {
+        appName.textContent = msg.appName || "Windows";
+        fieldName.textContent = msg.fieldName || "文字輸入框";
+        suppressInput = true;
+        editor.value = msg.text || "";
+        editor.disabled = false;
+        suppressInput = false;
+      } else {
+        appName.textContent = "未聚焦輸入框";
+        fieldName.textContent = "請在 Windows 上點擊任意輸入框";
+        editor.disabled = true;
+      }
+    } else if (msg.type === "clipboard") {
+      renderClipboard(msg.items || []);
+    }
+  };
+}
+editor.addEventListener("input", () => {
+  if (suppressInput || !ws || ws.readyState !== 1 || !sessionId) return;
+  ws.send(JSON.stringify({ type: "update", sessionId, text: editor.value }));
+});
+document.getElementById("btnClear").onclick = () => {
+  if (!sessionId) return;
+  editor.value = "";
+  ws.send(JSON.stringify({ type: "update", sessionId, text: "" }));
+  editor.focus();
+};
+document.getElementById("btnEnter").onclick = () => {
+  if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "key", key: "enter" }));
+};
+connect();
+</script>
+</body>
+</html>

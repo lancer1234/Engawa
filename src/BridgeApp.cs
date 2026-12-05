@@ -1,0 +1,469 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Windows.Forms;
+
+namespace RemoteInputBridge {
+  public sealed class BridgeApp : Form {
+    [StructLayout(LayoutKind.Sequential)] struct KeyboardInput { public ushort key, scan; public uint flags, time; public UIntPtr extra; }
+    [StructLayout(LayoutKind.Sequential)] struct MouseInput { public int x, y; public uint data, flags, time; public UIntPtr extra; }
+    [StructLayout(LayoutKind.Explicit)] struct InputUnion { [FieldOffset(0)] public KeyboardInput keyboard; [FieldOffset(0)] public MouseInput mouse; }
+    [StructLayout(LayoutKind.Sequential)] struct Input { public uint type; public InputUnion data; }
+    [DllImport("user32.dll")] static extern uint SendInput(uint count, Input[] inputs, int size);
+    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+    [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr hwnd, int id, uint modifiers, uint key);
+    [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hwnd, int id);
+    [DllImport("user32.dll", SetLastError = true)] static extern bool AddClipboardFormatListener(IntPtr hwnd);
+    [DllImport("user32.dll", SetLastError = true)] static extern bool RemoveClipboardFormatListener(IntPtr hwnd);
+
+    const int Port = 19845;
+    const int PushHotkeyId = 0x5249;
+    const int WM_CLIPBOARDUPDATE = 0x031D;
+    const int MaxClipboardItems = 20;
+
+    string pairingToken;
+    readonly UiaWatcher uia = new UiaWatcher();
+    WsServer ws;
+    readonly ApnsSender apns = new ApnsSender();
+    readonly ApnsConfig apnsCfg = new ApnsConfig();
+    readonly NotifyIcon tray = new NotifyIcon();
+    readonly Label lblClients = new Label();
+    readonly Label lblFocus = new Label();
+    readonly Label lblApns = new Label();
+    readonly TextBox txtUrl = new TextBox();
+    readonly TextBox txtLog = new TextBox();
+    readonly PictureBox picQr = new PictureBox();
+    readonly List<string> clipboardItems = new List<string>();
+    volatile bool suppressClipboard;
+    FocusFieldInfo lastEditableFocus;
+
+    static string StatePath {
+      get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "bridge_state.json"); }
+    }
+
+    public BridgeApp() {
+      LoadState();
+
+      Text = "RemoteInputBridge · Windows 端";
+      ClientSize = new Size(680, 424);
+      FormBorderStyle = FormBorderStyle.FixedDialog;
+      MaximizeBox = false;
+      StartPosition = FormStartPosition.CenterScreen;
+      BackColor = Color.FromArgb(26, 26, 30);
+      ForeColor = Color.FromArgb(240, 240, 246);
+      Font = new Font("Microsoft JhengHei UI", 9.5f);
+
+      Controls.Add(new Label {
+        Text = "RemoteInputBridge",
+        Font = new Font("Microsoft JhengHei UI", 15f, FontStyle.Bold),
+        Location = new Point(22, 16), AutoSize = true
+      });
+      Controls.Add(new Label {
+        Text = "Windows UIA 焦點同步 + 區網 WebSocket + Apple APNs 推播閘道",
+        Font = new Font("Microsoft JhengHei UI", 8.8f),
+        ForeColor = Color.FromArgb(164, 164, 178),
+        Location = new Point(24, 46), AutoSize = true
+      });
+
+      Controls.Add(new Label { Text = "配對網址（Safari 開啟或供 iPhone App 貼上）：", Location = new Point(22, 80), AutoSize = true, ForeColor = Color.FromArgb(180, 180, 195) });
+      txtUrl.SetBounds(22, 104, 344, 24);
+      txtUrl.ReadOnly = true;
+      txtUrl.BackColor = Color.FromArgb(42, 42, 50);
+      txtUrl.ForeColor = Color.FromArgb(120, 195, 255);
+      txtUrl.BorderStyle = BorderStyle.FixedSingle;
+      Controls.Add(txtUrl);
+
+      var btnCopy = MakeButton("複製網址", 374, 103, 88, 26, Color.FromArgb(10, 132, 255));
+      btnCopy.Click += delegate { Clipboard.SetText(txtUrl.Text); Log("已複製連線網址至剪貼簿。"); };
+      Controls.Add(btnCopy);
+
+      lblClients.SetBounds(22, 140, 440, 20);
+      lblClients.ForeColor = Color.FromArgb(140, 210, 160);
+      lblClients.Text = "已連線裝置數：0（等待 iPhone 連線…）";
+      Controls.Add(lblClients);
+
+      lblFocus.SetBounds(22, 164, 440, 20);
+      lblFocus.ForeColor = Color.FromArgb(200, 200, 215);
+      lblFocus.Text = "目前聚焦輸入框：尚無";
+      Controls.Add(lblFocus);
+
+      lblApns.SetBounds(22, 188, 440, 20);
+      lblApns.ForeColor = Color.FromArgb(164, 164, 178);
+      Controls.Add(lblApns);
+
+      txtLog.SetBounds(22, 218, 440, 146);
+      txtLog.Multiline = true;
+      txtLog.ReadOnly = true;
+      txtLog.ScrollBars = ScrollBars.Vertical;
+      txtLog.BackColor = Color.FromArgb(18, 18, 22);
+      txtLog.ForeColor = Color.FromArgb(175, 175, 188);
+      txtLog.BorderStyle = BorderStyle.FixedSingle;
+      Controls.Add(txtLog);
+
+      // Right-hand QR code card for iOS App QRScannerView
+      picQr.SetBounds(486, 98, 172, 172);
+      picQr.SizeMode = PictureBoxSizeMode.Zoom;
+      picQr.BackColor = Color.White;
+      Controls.Add(picQr);
+
+      var lblQrHint = new Label {
+        Text = "用 iPhone App 掃描配對\n(remoteinput://pair)",
+        Bounds = new Rectangle(482, 278, 180, 42),
+        TextAlign = ContentAlignment.TopCenter,
+        ForeColor = Color.FromArgb(170, 170, 184),
+        Font = new Font("Microsoft JhengHei UI", 8.5f)
+      };
+      Controls.Add(lblQrHint);
+
+      // Action buttons
+      var btnTestPush = MakeButton("測試推播", 22, 376, 102, 32, Color.FromArgb(52, 52, 62));
+      btnTestPush.Click += delegate { SendTestPush(); };
+      Controls.Add(btnTestPush);
+
+      var btnReloadApns = MakeButton("重載 APNs", 132, 376, 102, 32, Color.FromArgb(52, 52, 62));
+      btnReloadApns.Click += delegate { ReloadApns(true); };
+      Controls.Add(btnReloadApns);
+
+      var btnResetToken = MakeButton("重設配對碼", 242, 376, 106, 32, Color.FromArgb(52, 52, 62));
+      btnResetToken.Click += delegate { ResetPairingToken(); };
+      Controls.Add(btnResetToken);
+
+      tray.Text = "RemoteInputBridge";
+      tray.Icon = SystemIcons.Application;
+      tray.Visible = true;
+      tray.MouseClick += delegate(object s, MouseEventArgs e) {
+        if (e.Button == MouseButtons.Left) {
+          if (Visible) Hide();
+          else { Show(); WindowState = FormWindowState.Normal; Activate(); }
+        }
+      };
+      tray.DoubleClick += delegate { Show(); WindowState = FormWindowState.Normal; Activate(); };
+      var menu = new ContextMenuStrip();
+      menu.Items.Add("顯示視窗", null, delegate { Show(); WindowState = FormWindowState.Normal; Activate(); });
+      menu.Items.Add("測試 APNs 推播", null, delegate { SendTestPush(); });
+      menu.Items.Add("清空剪貼簿紀錄", null, delegate {
+        lock (clipboardItems) clipboardItems.Clear();
+        if (ws != null) ws.BroadcastClipboard(clipboardItems);
+        Log("已清空 Windows 剪貼簿同步紀錄。");
+      });
+      menu.Items.Add("結束", null, delegate { tray.Visible = false; Application.Exit(); });
+      tray.ContextMenuStrip = menu;
+
+      Shown += delegate {
+        if (Array.IndexOf(Environment.GetCommandLineArgs(), "--minimized") >= 0) Hide();
+      };
+
+      FormClosing += delegate(object s, FormClosingEventArgs e) {
+        if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); }
+      };
+
+      StartServer();
+      ReloadApns(false);
+      uia.Start();
+      UpdateConnectionUi();
+      Log("伺服器已啟動於連接埠 " + Port + "（Token=" + pairingToken + "）");
+      Log("提示：按 Ctrl + Alt + P 可手動對已註冊 iPhone 發送喚醒推播。");
+      CheckFirewall();
+    }
+
+    static Button MakeButton(string text, int x, int y, int w, int h, Color bg) {
+      var b = new Button { Text = text, Bounds = new Rectangle(x, y, w, h), FlatStyle = FlatStyle.Flat, BackColor = bg, ForeColor = Color.White, Cursor = Cursors.Hand };
+      b.FlatAppearance.BorderSize = 0;
+      return b;
+    }
+
+    void StartServer() {
+      if (ws != null) { ws.Dispose(); ws = null; }
+      string htmlPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "web", "index.html");
+      ws = new WsServer(Port, pairingToken, () => File.Exists(htmlPath) ? File.ReadAllText(htmlPath, Encoding.UTF8) : "<html><body>Missing web/index.html</body></html>");
+      WireWsEvents();
+      ws.Start();
+    }
+
+    void WireWsEvents() {
+      ws.ClientCountChanged += count => {
+        if (count > 0) {
+          if (lastEditableFocus != null) ws.BroadcastFocus(lastEditableFocus);
+          List<string> clipSnap;
+          lock (clipboardItems) clipSnap = new List<string>(clipboardItems);
+          ws.BroadcastClipboard(clipSnap);
+        }
+        SafeUI(() => {
+          lblClients.Text = "已連線裝置數：" + count;
+          Log("連線數變更：" + count);
+        });
+      };
+
+      ws.TextReceived += (sid, text) => {
+        string err;
+        bool ok = uia.ApplyRemoteText(sid, text, out err);
+        if (!ok && !string.IsNullOrEmpty(err)) SafeUI(() => Log("寫入失敗：" + err));
+      };
+
+      ws.KeyActionReceived += key => {
+        if (key == "enter") {
+          var inputs = new Input[2];
+          inputs[0].type = 1; inputs[0].data.keyboard.key = 0x0D;
+          inputs[1].type = 1; inputs[1].data.keyboard.key = 0x0D; inputs[1].data.keyboard.flags = 2;
+          SendInput(2, inputs, Marshal.SizeOf(typeof(Input)));
+        }
+      };
+
+      ws.ApnsTokenReceived += (devToken, actToken, sandbox) => {
+        bool changed = false;
+        if (!string.IsNullOrEmpty(devToken) && devToken != apnsCfg.DeviceToken) { apnsCfg.DeviceToken = devToken; changed = true; }
+        if (!string.IsNullOrEmpty(actToken) && actToken != apnsCfg.ActivityToken) { apnsCfg.ActivityToken = actToken; changed = true; }
+        if (sandbox.HasValue && apnsCfg.UseSandbox != sandbox.Value) { apnsCfg.UseSandbox = sandbox.Value; changed = true; }
+        if (changed) SaveState();
+        SafeUI(() => {
+          UpdateApnsLabel();
+          Log("已收到並儲存 iPhone APNs Token" + (sandbox.HasValue ? ("（Sandbox=" + sandbox.Value + "）") : "") + "。");
+        });
+      };
+    }
+
+    bool uiaWired;
+    void EnsureUiaWired() {
+      if (uiaWired) return;
+      uiaWired = true;
+      uia.SafeClipboardPaste = text => {
+        var done = new System.Threading.ManualResetEventSlim(false);
+        try {
+          if (IsHandleCreated) {
+            BeginInvoke((Action)delegate {
+              string backupText = null;
+              try {
+                suppressClipboard = true;
+                if (Clipboard.ContainsText()) backupText = Clipboard.GetText();
+                Clipboard.SetText(text);
+                var inputs = new Input[4];
+                inputs[0].type = 1; inputs[0].data.keyboard.key = 0x11; // Ctrl down
+                inputs[1].type = 1; inputs[1].data.keyboard.key = 0x56; // V down
+                inputs[2].type = 1; inputs[2].data.keyboard.key = 0x56; inputs[2].data.keyboard.flags = 2;
+                inputs[3].type = 1; inputs[3].data.keyboard.key = 0x11; inputs[3].data.keyboard.flags = 2;
+                SendInput(4, inputs, Marshal.SizeOf(typeof(Input)));
+                System.Threading.Thread.Sleep(45);
+                if (backupText != null) Clipboard.SetText(backupText);
+                else Clipboard.Clear();
+              } catch { } finally {
+                suppressClipboard = false;
+                done.Set();
+              }
+            });
+            done.Wait(1500);
+          }
+        } catch { }
+      };
+      uia.FocusChanged += info => {
+        if (info.IsEditable) lastEditableFocus = info;
+        if (ws != null) ws.BroadcastFocus(info);
+        SafeUI(() => {
+          lblFocus.Text = info.IsEditable
+            ? string.Format("目前聚焦：{0} · {1}（{2} 字）", info.AppName, info.FieldName, (info.Text ?? "").Length)
+            : "目前聚焦輸入框：未選取可編輯區域";
+        });
+        if (info.IsEditable && apnsCfg.IsReady && !string.IsNullOrEmpty(apnsCfg.ActivityToken)) {
+          string outMsg;
+          if (!apns.SendLiveActivityUpdate(apnsCfg, info.AppName, info.FieldName, out outMsg)) {
+            SafeUI(() => Log("Live Activity 更新失敗：" + outMsg));
+          }
+        }
+      };
+    }
+
+    void UpdateConnectionUi() {
+      string lanIp = GetLocalIPv4();
+      txtUrl.Text = string.Format("http://{0}:{1}/?token={2}", lanIp, Port, pairingToken);
+      string pairUri = string.Format("remoteinput://pair?host={0}&port={1}&token={2}", lanIp, Port, pairingToken);
+      var old = picQr.Image;
+      picQr.Image = QrEncoder.RenderBitmap(pairUri, 6, 4);
+      if (old != null) old.Dispose();
+      EnsureUiaWired();
+    }
+
+    void ReloadApns(bool logResult) {
+      string dev = apnsCfg.DeviceToken, act = apnsCfg.ActivityToken;
+      string msg;
+      apnsCfg.LoadFromFile(ApnsConfig.FindConfigPath(), out msg);
+      apnsCfg.DeviceToken = dev;
+      apnsCfg.ActivityToken = act;
+      UpdateApnsLabel();
+      if (logResult || !string.IsNullOrEmpty(msg)) Log(msg);
+    }
+
+    void UpdateApnsLabel() {
+      string p8State = apnsCfg.IsRelayMode ? "Push Relay 已就緒" : (apnsCfg.IsReady ? "本地 APNs 已就緒" : "APNs 未設定");
+      string devState = !string.IsNullOrEmpty(apnsCfg.DeviceToken) ? "DeviceToken ✓" : "無 DeviceToken";
+      string actState = !string.IsNullOrEmpty(apnsCfg.ActivityToken) ? "LiveActivity ✓" : "無 LiveActivity";
+      lblApns.Text = string.Format("{0} · {1} · {2}", p8State, devState, actState);
+    }
+
+    void SendTestPush() {
+      if (!apnsCfg.IsReady) { Log("測試失敗：APNs 金鑰尚未設定。"); return; }
+      if (string.IsNullOrEmpty(apnsCfg.DeviceToken)) { Log("測試失敗：尚未收到 iPhone 註冊的 DeviceToken，請先用 iPhone App 連線一次。"); return; }
+      string title = lastEditableFocus != null ? lastEditableFocus.AppName : "RemoteInputBridge";
+      string body = lastEditableFocus != null ? ("點擊同步輸入：" + lastEditableFocus.FieldName) : "測試推播連線成功！點擊即可開啟同步編輯器。";
+      string sid = lastEditableFocus != null ? lastEditableFocus.SessionId : "";
+      string outMsg;
+      bool ok = apns.SendAlert(apnsCfg, title, body, sid, out outMsg);
+      Log(ok ? "已發送 APNs 測試推播！" : "APNs 推播失敗：" + outMsg);
+    }
+
+    void ResetPairingToken() {
+      pairingToken = GenerateToken();
+      SaveState();
+      StartServer();
+      UpdateConnectionUi();
+      Log("已重設配對碼並刷新 QR Code（Token=" + pairingToken + "）。");
+    }
+
+    void LoadState() {
+      pairingToken = GenerateToken();
+      try {
+        if (File.Exists(StatePath)) {
+          string json = File.ReadAllText(StatePath, Encoding.UTF8);
+          string t = ReadJsonStr(json, "pairingToken");
+          if (!string.IsNullOrEmpty(t)) pairingToken = t;
+          apnsCfg.DeviceToken = ReadJsonStr(json, "deviceToken");
+          apnsCfg.ActivityToken = ReadJsonStr(json, "activityToken");
+          string sbx = ReadJsonStr(json, "useSandbox");
+          if (sbx == "true" || sbx == "false") apnsCfg.UseSandbox = (sbx == "true");
+        } else {
+          SaveState();
+        }
+      } catch { }
+    }
+
+    void SaveState() {
+      try {
+        string json = string.Format(
+          "{{\n  \"pairingToken\": \"{0}\",\n  \"deviceToken\": \"{1}\",\n  \"activityToken\": \"{2}\",\n  \"useSandbox\": \"{3}\"\n}}\n",
+          WsServer.EscapeJson(pairingToken),
+          WsServer.EscapeJson(apnsCfg.DeviceToken),
+          WsServer.EscapeJson(apnsCfg.ActivityToken),
+          apnsCfg.UseSandbox ? "true" : "false"
+        );
+        File.WriteAllText(StatePath, json, new UTF8Encoding(false));
+      } catch { }
+    }
+
+    void CheckFirewall() {
+      try {
+        var psi = new ProcessStartInfo {
+          FileName = "netsh.exe",
+          Arguments = "advfirewall firewall show rule name=\"RemoteInputBridge\"",
+          UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true
+        };
+        using (var p = Process.Start(psi)) {
+          string outText = p.StandardOutput.ReadToEnd();
+          p.WaitForExit(3000);
+          if (!outText.Contains("RemoteInputBridge")) {
+            Log("提醒：尚未偵測到防火牆規則。若手機連不上，請以系統管理員執行：");
+            Log("netsh advfirewall firewall add rule name=\"RemoteInputBridge\" dir=in action=allow protocol=TCP localport=19845");
+          }
+        }
+      } catch { }
+    }
+
+    protected override void OnHandleCreated(EventArgs e) {
+      base.OnHandleCreated(e);
+      int dark = 1;
+      try { DwmSetWindowAttribute(Handle, 20, ref dark, 4); } catch { }
+      RegisterHotKey(Handle, PushHotkeyId, 0x4003, 0x50); // Ctrl + Alt + P
+      AddClipboardFormatListener(Handle);
+      CaptureClipboard(false);
+    }
+
+    protected override void WndProc(ref Message m) {
+      if (m.Msg == WM_CLIPBOARDUPDATE) {
+        CaptureClipboard(true);
+        return;
+      }
+      if (m.Msg == 0x312 && m.WParam.ToInt32() == PushHotkeyId) {
+        SendTestPush();
+        return;
+      }
+      base.WndProc(ref m);
+    }
+
+    void CaptureClipboard(bool broadcast) {
+      if (suppressClipboard) return;
+      try {
+        if (!Clipboard.ContainsText()) return;
+        string text = Clipboard.GetText();
+        if (string.IsNullOrWhiteSpace(text) || text.Length > 65536) return;
+        List<string> snap;
+        lock (clipboardItems) {
+          if (clipboardItems.Count > 0 && clipboardItems[0] == text) return;
+          clipboardItems.Remove(text);
+          clipboardItems.Insert(0, text);
+          if (clipboardItems.Count > MaxClipboardItems) clipboardItems.RemoveRange(MaxClipboardItems, clipboardItems.Count - MaxClipboardItems);
+          snap = new List<string>(clipboardItems);
+        }
+        if (broadcast && ws != null) ws.BroadcastClipboard(snap);
+      } catch { }
+    }
+
+    void SafeUI(Action act) {
+      try { if (IsHandleCreated) BeginInvoke(act); } catch { }
+    }
+
+    void Log(string msg) {
+      txtLog.AppendText("[" + DateTime.Now.ToString("HH:mm:ss") + "] " + msg + "\r\n");
+    }
+
+    static string ReadJsonStr(string json, string key) {
+      var m = Regex.Match(json, "\"" + key + "\"\\s*:\\s*\"([^\"]*)\"");
+      return m.Success ? m.Groups[1].Value : "";
+    }
+
+    static string GenerateToken() {
+      byte[] b = new byte[4];
+      using (var rng = RandomNumberGenerator.Create()) rng.GetBytes(b);
+      return BitConverter.ToString(b).Replace("-", "").ToLowerInvariant();
+    }
+
+    static string GetLocalIPv4() {
+      foreach (var ni in NetworkInterface.GetAllNetworkInterfaces()) {
+        if (ni.OperationalStatus != OperationalStatus.Up || ni.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+        foreach (var ua in ni.GetIPProperties().UnicastAddresses) {
+          if (ua.Address.AddressFamily == AddressFamily.InterNetwork) {
+            string ip = ua.Address.ToString();
+            if (!ip.StartsWith("169.254.")) return ip;
+          }
+        }
+      }
+      return "127.0.0.1";
+    }
+
+    protected override void Dispose(bool disposing) {
+      if (disposing) {
+        if (IsHandleCreated) RemoveClipboardFormatListener(Handle);
+        UnregisterHotKey(Handle, PushHotkeyId);
+        tray.Dispose();
+        uia.Dispose();
+        if (ws != null) ws.Dispose();
+      }
+      base.Dispose(disposing);
+    }
+
+    [STAThread]
+    public static void Main() {
+      bool created;
+      using (var mutex = new System.Threading.Mutex(true, "Local\\RemoteInputBridgeWin", out created)) {
+        if (!created) return;
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
+        Application.Run(new BridgeApp());
+      }
+    }
+  }
+}

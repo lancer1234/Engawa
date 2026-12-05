@@ -1,0 +1,252 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace RemoteInputBridge {
+  public sealed class ApnsConfig {
+    public const string DefaultRelayUrl = "https://remote-input-relay.danny950811.workers.dev";
+
+    public string RelayUrl = DefaultRelayUrl;
+    public string RelayClientKey = "";
+    public string KeyId = "";
+    public string TeamId = "";
+    public string BundleId = "com.lancer1234.RemoteInputBridge";
+    public string P8Path = "";
+    public string DeviceToken = "";
+    public string ActivityToken = "";
+    public bool UseSandbox = false;
+
+    public bool IsRelayMode {
+      get { return !string.IsNullOrWhiteSpace(RelayUrl); }
+    }
+
+    public bool IsReady {
+      get {
+        if (IsRelayMode) return true;
+        return !string.IsNullOrWhiteSpace(KeyId) &&
+               !string.IsNullOrWhiteSpace(TeamId) &&
+               !string.IsNullOrWhiteSpace(BundleId) &&
+               !string.IsNullOrWhiteSpace(P8Path) &&
+               File.Exists(P8Path);
+      }
+    }
+
+    public static string FindConfigPath() {
+      string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+      string localPath = Path.Combine(baseDir, "apns.json");
+      if (File.Exists(localPath)) return localPath;
+      try {
+        DirectoryInfo parent = Directory.GetParent(baseDir.TrimEnd('\\', '/'));
+        if (parent != null) {
+          string parentPath = Path.Combine(parent.FullName, "apns.json");
+          if (File.Exists(parentPath)) return parentPath;
+        }
+      } catch { }
+      return localPath;
+    }
+
+    public bool LoadFromFile(string path, out string statusMessage) {
+      statusMessage = "";
+      if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) {
+        RelayUrl = DefaultRelayUrl;
+        statusMessage = string.Format("已啟用預設 Push Relay 模式（{0}, Sandbox={1}）。", RelayUrl, UseSandbox ? "true" : "false");
+        return true;
+      }
+      try {
+        string json = File.ReadAllText(path, Encoding.UTF8);
+        RelayUrl = ReadString(json, "relayUrl").TrimEnd('/');
+        RelayClientKey = ReadString(json, "relayClientKey");
+        KeyId = ReadString(json, "keyId");
+        TeamId = ReadString(json, "teamId");
+        BundleId = ReadString(json, "bundleId");
+        string rawP8 = ReadString(json, "p8Path");
+        if (!string.IsNullOrWhiteSpace(rawP8) && !Path.IsPathRooted(rawP8)) {
+          string dir = Path.GetDirectoryName(path) ?? AppDomain.CurrentDomain.BaseDirectory;
+          P8Path = Path.GetFullPath(Path.Combine(dir, rawP8));
+        } else {
+          P8Path = rawP8;
+        }
+        string dev = ReadString(json, "deviceToken");
+        if (!string.IsNullOrWhiteSpace(dev)) DeviceToken = dev;
+        string act = ReadString(json, "activityToken");
+        if (!string.IsNullOrWhiteSpace(act)) ActivityToken = act;
+        UseSandbox = ReadBool(json, "useSandbox", true);
+
+        if (IsRelayMode) {
+          statusMessage = string.Format("已載入 Push Relay 模式（{0}, Sandbox={1}）。", RelayUrl, UseSandbox ? "true" : "false");
+          return true;
+        }
+        if (IsReady) {
+          statusMessage = string.Format("已載入本地 APNs 模式（BundleId={0}, Sandbox={1}）。", BundleId, UseSandbox ? "true" : "false");
+          return true;
+        }
+        statusMessage = "已讀取 apns.json，但未設定 relayUrl 且找不到 .p8 金鑰檔：" + P8Path;
+        return false;
+      } catch (Exception ex) {
+        statusMessage = "讀取 apns.json 失敗：" + ex.Message;
+        return false;
+      }
+    }
+
+    static string ReadString(string json, string key) {
+      var m = Regex.Match(json, "\"" + key + "\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
+      if (!m.Success) return "";
+      return m.Groups[1].Value.Replace("\\\\", "\\").Replace("\\\"", "\"");
+    }
+
+    static bool ReadBool(string json, string key, bool fallback) {
+      var m = Regex.Match(json, "\"" + key + "\"\\s*:\\s*(true|false)", RegexOptions.IgnoreCase);
+      if (!m.Success) return fallback;
+      return string.Equals(m.Groups[1].Value, "true", StringComparison.OrdinalIgnoreCase);
+    }
+  }
+
+  public sealed class ApnsSender {
+    string cachedJwt;
+    long jwtIssuedAt;
+
+    static string Base64Url(byte[] data) {
+      return Convert.ToBase64String(data).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+    }
+
+    string GetJwt(ApnsConfig cfg) {
+      long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+      if (cachedJwt != null && (now - jwtIssuedAt) < 2400) return cachedJwt;
+
+      string pem = File.ReadAllText(cfg.P8Path, Encoding.UTF8)
+        .Replace("-----BEGIN PRIVATE KEY-----", "")
+        .Replace("-----END PRIVATE KEY-----", "")
+        .Replace("\r", "").Replace("\n", "").Trim();
+      byte[] pkcs8 = Convert.FromBase64String(pem);
+
+      string headerJson = string.Format("{{\"alg\":\"ES256\",\"kid\":\"{0}\"}}", cfg.KeyId);
+      string claimsJson = string.Format("{{\"iss\":\"{0}\",\"iat\":{1}}}", cfg.TeamId, now);
+      string unsignedJwt = Base64Url(Encoding.UTF8.GetBytes(headerJson)) + "." + Base64Url(Encoding.UTF8.GetBytes(claimsJson));
+
+      using (var key = CngKey.Import(pkcs8, CngKeyBlobFormat.Pkcs8PrivateBlob))
+      using (var ecdsa = new ECDsaCng(key)) {
+        ecdsa.HashAlgorithm = CngAlgorithm.Sha256;
+        byte[] sig = ecdsa.SignData(Encoding.UTF8.GetBytes(unsignedJwt));
+        cachedJwt = unsignedJwt + "." + Base64Url(sig);
+        jwtIssuedAt = now;
+        return cachedJwt;
+      }
+    }
+
+    public bool SendAlert(ApnsConfig cfg, string title, string body, string sessionId, out string output) {
+      output = "";
+      if (!cfg.IsReady || string.IsNullOrWhiteSpace(cfg.DeviceToken)) {
+        output = "APNs 尚未設定完成（需 Relay 或 .p8 金鑰與 Device Token）";
+        return false;
+      }
+      if (cfg.IsRelayMode) {
+        string relayJson = string.Format(
+          "{{\"deviceToken\":\"{0}\",\"title\":\"{1}\",\"body\":\"{2}\",\"sessionId\":\"{3}\",\"sandbox\":{4}}}",
+          WsServer.EscapeJson(cfg.DeviceToken),
+          WsServer.EscapeJson(title),
+          WsServer.EscapeJson(body),
+          WsServer.EscapeJson(sessionId),
+          cfg.UseSandbox ? "true" : "false"
+        );
+        return PostRelay(cfg, "/push/alert", relayJson, out output);
+      }
+      string payload = string.Format(
+        "{{\"aps\":{{\"alert\":{{\"title\":\"{0}\",\"body\":\"{1}\"}},\"sound\":\"default\",\"interruption-level\":\"time-sensitive\"}},\"sessionId\":\"{2}\"}}",
+        WsServer.EscapeJson(title), WsServer.EscapeJson(body), WsServer.EscapeJson(sessionId)
+      );
+      return PostApns(cfg, cfg.DeviceToken, "alert", cfg.BundleId, payload, out output);
+    }
+
+    public bool SendLiveActivityUpdate(ApnsConfig cfg, string appName, string fieldName, out string output) {
+      output = "";
+      if (!cfg.IsReady || string.IsNullOrWhiteSpace(cfg.ActivityToken)) {
+        output = "Live Activity Token 尚未註冊";
+        return false;
+      }
+      if (cfg.IsRelayMode) {
+        string relayJson = string.Format(
+          "{{\"activityToken\":\"{0}\",\"appName\":\"{1}\",\"fieldName\":\"{2}\",\"sandbox\":{3}}}",
+          WsServer.EscapeJson(cfg.ActivityToken),
+          WsServer.EscapeJson(appName),
+          WsServer.EscapeJson(fieldName),
+          cfg.UseSandbox ? "true" : "false"
+        );
+        return PostRelay(cfg, "/push/liveactivity", relayJson, out output);
+      }
+      long ts = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+      string payload = string.Format(
+        "{{\"aps\":{{\"timestamp\":{0},\"event\":\"update\",\"content-state\":{{\"appName\":\"{1}\",\"fieldName\":\"{2}\"}}}}}}",
+        ts, WsServer.EscapeJson(appName), WsServer.EscapeJson(fieldName)
+      );
+      return PostApns(cfg, cfg.ActivityToken, "liveactivity", cfg.BundleId + ".push-type.liveactivity", payload, out output);
+    }
+
+    bool PostRelay(ApnsConfig cfg, string endpoint, string jsonBody, out string output) {
+      try {
+        string url = cfg.RelayUrl + endpoint;
+        string clientHeader = string.IsNullOrWhiteSpace(cfg.RelayClientKey)
+          ? ""
+          : string.Format(" -H \"x-bridge-client: {0}\"", cfg.RelayClientKey);
+        var psi = new ProcessStartInfo {
+          FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "curl.exe"),
+          Arguments = string.Format(
+            "-sS -i -X POST \"{0}\" -H \"content-type: application/json\"{1} -d @-",
+            url, clientHeader
+          ),
+          UseShellExecute = false,
+          RedirectStandardInput = true,
+          RedirectStandardOutput = true,
+          RedirectStandardError = true,
+          CreateNoWindow = true
+        };
+        using (var p = Process.Start(psi)) {
+          p.StandardInput.Write(jsonBody);
+          p.StandardInput.Close();
+          string stdout = p.StandardOutput.ReadToEnd();
+          string stderr = p.StandardError.ReadToEnd();
+          p.WaitForExit(10000);
+          output = (stdout + "\n" + stderr).Trim();
+          return p.ExitCode == 0 && (output.Contains("200 OK") || output.Contains("HTTP/2 200") || output.Contains("HTTP/1.1 200"));
+        }
+      } catch (Exception ex) {
+        output = ex.Message;
+        return false;
+      }
+    }
+
+    bool PostApns(ApnsConfig cfg, string token, string pushType, string topic, string jsonBody, out string output) {
+      try {
+        string jwt = GetJwt(cfg);
+        string host = cfg.UseSandbox ? "https://api.sandbox.push.apple.com" : "https://api.push.apple.com";
+        string url = host + "/3/device/" + token.Trim();
+        var psi = new ProcessStartInfo {
+          FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "curl.exe"),
+          Arguments = string.Format(
+            "-sS -i --http2 -X POST \"{0}\" -H \"authorization: bearer {1}\" -H \"apns-topic: {2}\" -H \"apns-push-type: {3}\" -H \"apns-priority: 10\" -d @-",
+            url, jwt, topic, pushType
+          ),
+          UseShellExecute = false,
+          RedirectStandardInput = true,
+          RedirectStandardOutput = true,
+          RedirectStandardError = true,
+          CreateNoWindow = true
+        };
+        using (var p = Process.Start(psi)) {
+          p.StandardInput.Write(jsonBody);
+          p.StandardInput.Close();
+          string stdout = p.StandardOutput.ReadToEnd();
+          string stderr = p.StandardError.ReadToEnd();
+          p.WaitForExit(10000);
+          output = (stdout + "\n" + stderr).Trim();
+          return p.ExitCode == 0 && output.Contains("200");
+        }
+      } catch (Exception ex) {
+        output = ex.Message;
+        return false;
+      }
+    }
+  }
+}

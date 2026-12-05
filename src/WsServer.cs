@@ -1,0 +1,347 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+
+namespace RemoteInputBridge {
+  public sealed class WsServer : IDisposable {
+    sealed class ClientConn {
+      public TcpClient Tcp;
+      public NetworkStream Stream;
+      public readonly object SendLock = new object();
+      public bool Alive = true;
+    }
+
+    readonly int port;
+    readonly string token;
+    readonly Func<string> htmlProvider;
+    readonly List<ClientConn> clients = new List<ClientConn>();
+    readonly object clientsLock = new object();
+    TcpListener listener;
+    Thread acceptThread;
+    volatile bool running;
+
+    public event Action<string, string> TextReceived;
+    public event Action<string> KeyActionReceived;
+    public event Action<string, string, bool?> ApnsTokenReceived;
+    public event Action<int> ClientCountChanged;
+
+    public int ClientCount { get { lock (clientsLock) return clients.Count; } }
+
+    public WsServer(int port, string token, Func<string> htmlProvider) {
+      this.port = port;
+      this.token = token;
+      this.htmlProvider = htmlProvider;
+    }
+
+    public void Start() {
+      running = true;
+      listener = new TcpListener(IPAddress.Any, port);
+      listener.Start();
+      acceptThread = new Thread(AcceptLoop) { IsBackground = true };
+      acceptThread.Start();
+    }
+
+    void AcceptLoop() {
+      while (running) {
+        try {
+          var tcp = listener.AcceptTcpClient();
+          ThreadPool.QueueUserWorkItem(_ => HandleClient(tcp));
+        } catch {
+          if (!running) break;
+        }
+      }
+    }
+
+    void HandleClient(TcpClient tcp) {
+      NetworkStream stream = null;
+      ClientConn conn = null;
+      try {
+        tcp.NoDelay = true;
+        stream = tcp.GetStream();
+        string header = ReadHttpHeader(stream);
+        if (string.IsNullOrEmpty(header)) { tcp.Close(); return; }
+
+        string firstLine = header.Split(new[] { "\r\n" }, StringSplitOptions.None)[0];
+        bool isWs = header.IndexOf("Upgrade: websocket", StringComparison.OrdinalIgnoreCase) >= 0;
+
+        if (!isWs) {
+          ServeHttp(stream, firstLine);
+          tcp.Close();
+          return;
+        }
+
+        // Validate pairing token in query string (?token=...)
+        var mPath = Regex.Match(firstLine, @"GET\s+([^\s]+)");
+        string reqPath = mPath.Success ? mPath.Groups[1].Value : "/";
+        if (!string.IsNullOrEmpty(token) && reqPath.IndexOf("token=" + token, StringComparison.Ordinal) < 0) {
+          byte[] err = Encoding.ASCII.GetBytes("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+          stream.Write(err, 0, err.Length);
+          tcp.Close();
+          return;
+        }
+
+        var mKey = Regex.Match(header, @"Sec-WebSocket-Key:\s*(.+)", RegexOptions.IgnoreCase);
+        if (!mKey.Success) { tcp.Close(); return; }
+        string secKey = mKey.Groups[1].Value.Trim();
+        string acceptKey;
+        using (var sha1 = SHA1.Create()) {
+          byte[] hash = sha1.ComputeHash(Encoding.ASCII.GetBytes(secKey + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"));
+          acceptKey = Convert.ToBase64String(hash);
+        }
+
+        string handshake =
+          "HTTP/1.1 101 Switching Protocols\r\n" +
+          "Upgrade: websocket\r\n" +
+          "Connection: Upgrade\r\n" +
+          "Sec-WebSocket-Accept: " + acceptKey + "\r\n\r\n";
+        byte[] hsBytes = Encoding.ASCII.GetBytes(handshake);
+        stream.Write(hsBytes, 0, hsBytes.Length);
+
+        conn = new ClientConn { Tcp = tcp, Stream = stream };
+        lock (clientsLock) clients.Add(conn);
+        if (ClientCountChanged != null) ClientCountChanged(ClientCount);
+
+        ReadWsFrames(conn);
+      } catch {
+      } finally {
+        if (conn != null) {
+          conn.Alive = false;
+          lock (clientsLock) clients.Remove(conn);
+          if (ClientCountChanged != null) ClientCountChanged(ClientCount);
+        }
+        try { if (stream != null) stream.Close(); } catch { }
+        try { tcp.Close(); } catch { }
+      }
+    }
+
+    void ServeHttp(NetworkStream stream, string firstLine) {
+      if (firstLine.IndexOf("GET /health", StringComparison.OrdinalIgnoreCase) >= 0) {
+        byte[] ok = Encoding.UTF8.GetBytes("{\"ok\":true}");
+        string hdr = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " + ok.Length + "\r\nConnection: close\r\n\r\n";
+        byte[] hBytes = Encoding.ASCII.GetBytes(hdr);
+        stream.Write(hBytes, 0, hBytes.Length);
+        stream.Write(ok, 0, ok.Length);
+        return;
+      }
+      string html = htmlProvider != null ? htmlProvider() : "<html><body>RemoteInputBridge Ready</body></html>";
+      byte[] body = Encoding.UTF8.GetBytes(html);
+      string header =
+        "HTTP/1.1 200 OK\r\n" +
+        "Content-Type: text/html; charset=utf-8\r\n" +
+        "Cache-Control: no-store\r\n" +
+        "Content-Length: " + body.Length + "\r\n" +
+        "Connection: close\r\n\r\n";
+      byte[] hb = Encoding.ASCII.GetBytes(header);
+      stream.Write(hb, 0, hb.Length);
+      stream.Write(body, 0, body.Length);
+    }
+
+    static string ReadHttpHeader(NetworkStream stream) {
+      var ms = new MemoryStream();
+      byte[] buf = new byte[1];
+      int crlfCount = 0;
+      while (ms.Length < 16384) {
+        int r = stream.Read(buf, 0, 1);
+        if (r <= 0) return null;
+        ms.WriteByte(buf[0]);
+        byte[] arr = ms.GetBuffer();
+        int len = (int)ms.Length;
+        if (len >= 4 && arr[len - 4] == 13 && arr[len - 3] == 10 && arr[len - 2] == 13 && arr[len - 1] == 10) {
+          return Encoding.ASCII.GetString(arr, 0, len);
+        }
+        crlfCount++;
+      }
+      return null;
+    }
+
+    void ReadWsFrames(ClientConn conn) {
+      while (running && conn.Alive) {
+        int b1 = conn.Stream.ReadByte();
+        if (b1 < 0) break;
+        int b2 = conn.Stream.ReadByte();
+        if (b2 < 0) break;
+
+        int opcode = b1 & 0x0F;
+        bool masked = (b2 & 0x80) != 0;
+        long payloadLen = b2 & 0x7F;
+        if (payloadLen == 126) {
+          byte[] ext = ReadExact(conn.Stream, 2);
+          payloadLen = (ext[0] << 8) | ext[1];
+        } else if (payloadLen == 127) {
+          byte[] ext = ReadExact(conn.Stream, 8);
+          payloadLen = 0;
+          for (int i = 0; i < 8; i++) payloadLen = (payloadLen << 8) | ext[i];
+        }
+        if (payloadLen > 2 * 1024 * 1024) break;
+
+        byte[] maskKey = masked ? ReadExact(conn.Stream, 4) : null;
+        byte[] payload = ReadExact(conn.Stream, (int)payloadLen);
+        if (masked && maskKey != null) {
+          for (int i = 0; i < payload.Length; i++) payload[i] ^= maskKey[i % 4];
+        }
+
+        if (opcode == 0x8) break; // Close
+        if (opcode == 0x9) { SendFrame(conn, 0xA, payload); continue; } // Pong
+        if (opcode == 0x1 || opcode == 0x0) {
+          string msg = Encoding.UTF8.GetString(payload);
+          ProcessMessage(msg);
+        }
+      }
+    }
+
+    static byte[] ReadExact(NetworkStream stream, int count) {
+      byte[] buf = new byte[count];
+      int off = 0;
+      while (off < count) {
+        int r = stream.Read(buf, off, count - off);
+        if (r <= 0) throw new EndOfStreamException();
+        off += r;
+      }
+      return buf;
+    }
+
+    void ProcessMessage(string json) {
+      string type = ReadJsonStr(json, "type");
+      if (type == "update") {
+        string sid = ReadJsonStr(json, "sessionId");
+        string text = ReadJsonStr(json, "text");
+        if (TextReceived != null) TextReceived(sid, text);
+      } else if (type == "key") {
+        string key = ReadJsonStr(json, "key");
+        if (KeyActionReceived != null) KeyActionReceived(key);
+      } else if (type == "register_apns") {
+        string dev = ReadJsonStr(json, "deviceToken");
+        string act = ReadJsonStr(json, "activityToken");
+        bool? sandbox = ReadJsonBoolNullable(json, "sandbox");
+        if (ApnsTokenReceived != null) ApnsTokenReceived(dev, act, sandbox);
+      }
+    }
+
+    public void BroadcastFocus(FocusFieldInfo info) {
+      string json = string.Format(
+        "{{\"type\":\"focus\",\"sessionId\":\"{0}\",\"isEditable\":{1},\"appName\":\"{2}\",\"fieldName\":\"{3}\",\"text\":\"{4}\"}}",
+        EscapeJson(info.SessionId),
+        info.IsEditable ? "true" : "false",
+        EscapeJson(info.AppName),
+        EscapeJson(info.FieldName),
+        EscapeJson(info.Text)
+      );
+      BroadcastText(json);
+    }
+
+    public void BroadcastClipboard(IList<string> items) {
+      var sb = new StringBuilder();
+      sb.Append("{\"type\":\"clipboard\",\"latest\":\"");
+      sb.Append(items != null && items.Count > 0 ? EscapeJson(items[0]) : "");
+      sb.Append("\",\"items\":[");
+      if (items != null) {
+        for (int i = 0; i < items.Count; i++) {
+          if (i > 0) sb.Append(",");
+          sb.Append("\"").Append(EscapeJson(items[i])).Append("\"");
+        }
+      }
+      sb.Append("]}");
+      BroadcastText(sb.ToString());
+    }
+
+    public void BroadcastText(string text) {
+      byte[] data = Encoding.UTF8.GetBytes(text);
+      List<ClientConn> snapshot;
+      lock (clientsLock) snapshot = new List<ClientConn>(clients);
+      foreach (var c in snapshot) {
+        if (!c.Alive) continue;
+        try { SendFrame(c, 0x1, data); } catch { c.Alive = false; }
+      }
+    }
+
+    static void SendFrame(ClientConn conn, int opcode, byte[] data) {
+      lock (conn.SendLock) {
+        using (var ms = new MemoryStream()) {
+          ms.WriteByte((byte)(0x80 | opcode));
+          if (data.Length < 126) {
+            ms.WriteByte((byte)data.Length);
+          } else if (data.Length <= 65535) {
+            ms.WriteByte(126);
+            ms.WriteByte((byte)(data.Length >> 8));
+            ms.WriteByte((byte)(data.Length & 0xFF));
+          } else {
+            ms.WriteByte(127);
+            long len = data.Length;
+            for (int i = 7; i >= 0; i--) ms.WriteByte((byte)((len >> (8 * i)) & 0xFF));
+          }
+          ms.Write(data, 0, data.Length);
+          byte[] frame = ms.ToArray();
+          conn.Stream.Write(frame, 0, frame.Length);
+        }
+      }
+    }
+
+    static bool? ReadJsonBoolNullable(string json, string key) {
+      var m = Regex.Match(json, "\"" + key + "\"\\s*:\\s*(true|false)", RegexOptions.IgnoreCase);
+      if (!m.Success) return null;
+      return string.Equals(m.Groups[1].Value, "true", StringComparison.OrdinalIgnoreCase);
+    }
+
+    static string ReadJsonStr(string json, string key) {
+      var m = Regex.Match(json, "\"" + key + "\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
+      if (!m.Success) return "";
+      return UnescapeJson(m.Groups[1].Value);
+    }
+
+    public static string EscapeJson(string s) {
+      if (string.IsNullOrEmpty(s)) return "";
+      var sb = new StringBuilder(s.Length);
+      foreach (char c in s) {
+        if (c == '\\') sb.Append("\\\\");
+        else if (c == '"') sb.Append("\\\"");
+        else if (c == '\r') sb.Append("\\r");
+        else if (c == '\n') sb.Append("\\n");
+        else if (c == '\t') sb.Append("\\t");
+        else if (c < 32) sb.AppendFormat("\\u{0:x4}", (int)c);
+        else sb.Append(c);
+      }
+      return sb.ToString();
+    }
+
+    static string UnescapeJson(string s) {
+      if (string.IsNullOrEmpty(s) || s.IndexOf('\\') < 0) return s;
+      var sb = new StringBuilder(s.Length);
+      for (int i = 0; i < s.Length; i++) {
+        char c = s[i];
+        if (c == '\\' && i + 1 < s.Length) {
+          char n = s[++i];
+          if (n == 'n') sb.Append('\n');
+          else if (n == 'r') sb.Append('\r');
+          else if (n == 't') sb.Append('\t');
+          else if (n == '"' || n == '\\' || n == '/') sb.Append(n);
+          else if (n == 'u' && i + 4 < s.Length) {
+            int code;
+            if (int.TryParse(s.Substring(i + 1, 4), System.Globalization.NumberStyles.HexNumber, null, out code)) {
+              sb.Append((char)code);
+              i += 4;
+            }
+          } else sb.Append(n);
+        } else sb.Append(c);
+      }
+      return sb.ToString();
+    }
+
+    public void Dispose() {
+      running = false;
+      try { if (listener != null) listener.Stop(); } catch { }
+      lock (clientsLock) {
+        foreach (var c in clients) {
+          c.Alive = false;
+          try { c.Tcp.Close(); } catch { }
+        }
+        clients.Clear();
+      }
+    }
+  }
+}

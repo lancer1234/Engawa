@@ -1,0 +1,277 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Windows.Automation;
+
+namespace RemoteInputBridge {
+  public sealed class FocusFieldInfo {
+    public string SessionId;
+    public bool IsEditable;
+    public string AppName;
+    public string FieldName;
+    public string Text;
+    public int ProcessId;
+    public IntPtr WindowHandle;
+  }
+
+  public sealed class UiaWatcher : IDisposable {
+    [StructLayout(LayoutKind.Sequential)] struct KeyboardInput { public ushort key, scan; public uint flags, time; public UIntPtr extra; }
+    [StructLayout(LayoutKind.Sequential)] struct MouseInput { public int x, y; public uint data, flags, time; public UIntPtr extra; }
+    [StructLayout(LayoutKind.Explicit)] struct InputUnion { [FieldOffset(0)] public KeyboardInput keyboard; [FieldOffset(0)] public MouseInput mouse; }
+    [StructLayout(LayoutKind.Sequential)] struct Input { public uint type; public InputUnion data; }
+    [DllImport("user32.dll")] static extern uint SendInput(uint count, Input[] inputs, int size);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+
+    readonly int selfPid = Process.GetCurrentProcess().Id;
+    readonly AutomationFocusChangedEventHandler handler;
+    readonly object syncLock = new object();
+    AutomationElement currentElement;
+    string currentSessionId = "";
+    string lastSentText = "";
+    bool currentIsChromium;
+    System.Threading.Timer debounceTimer;
+    bool disposed;
+
+    public event Action<FocusFieldInfo> FocusChanged;
+    public Action<string> SafeClipboardPaste;
+
+    public UiaWatcher() {
+      handler = OnAutomationFocusChanged;
+    }
+
+    public void Start() {
+      Automation.AddAutomationFocusChangedEventHandler(handler);
+      debounceTimer = new System.Threading.Timer(_ => InspectFocused(), null, 300, Timeout.Infinite);
+    }
+
+    void OnAutomationFocusChanged(object sender, AutomationFocusChangedEventArgs e) {
+      if (disposed) return;
+      if (debounceTimer != null) debounceTimer.Change(120, Timeout.Infinite);
+    }
+
+    void InspectFocused() {
+      if (disposed) return;
+      try {
+        var el = AutomationElement.FocusedElement;
+        if (el == null) return;
+        int pid = el.Current.ProcessId;
+        if (pid == selfPid) return;
+        if (el.Current.IsPassword) {
+          EmitIdle();
+          return;
+        }
+
+        var ct = el.Current.ControlType;
+        string frameworkId = "";
+        try { frameworkId = el.Current.FrameworkId ?? ""; } catch { }
+        string className = "";
+        try { className = el.Current.ClassName ?? ""; } catch { }
+        string autoId = "";
+        try { autoId = el.Current.AutomationId ?? ""; } catch { }
+
+        object vpObj = null;
+        bool hasValuePattern = el.TryGetCurrentPattern(ValuePattern.Pattern, out vpObj);
+        bool isValueReadOnly = hasValuePattern && ((ValuePattern)vpObj).Current.IsReadOnly;
+        bool hasWritableValue = hasValuePattern && !isValueReadOnly;
+
+        // Ignore controls explicitly marked read-only (e.g. Chrome RootWebArea webpages or readonly textboxes).
+        if (isValueReadOnly) {
+          EmitIdle();
+          return;
+        }
+
+        object tpObj = null;
+        bool hasTextPattern = el.TryGetCurrentPattern(TextPattern.Pattern, out tpObj);
+
+        bool isEditableDocument = false;
+        if (ct == ControlType.Document) {
+          if (hasWritableValue) {
+            isEditableDocument = true;
+          } else if (hasTextPattern) {
+            try {
+              object roAttr = ((TextPattern)tpObj).DocumentRange.GetAttributeValue(TextPattern.IsReadOnlyAttribute);
+              if (roAttr is bool) {
+                isEditableDocument = !((bool)roAttr);
+              } else if (roAttr == AutomationElement.NotSupported && el.Current.IsKeyboardFocusable) {
+                // Electron/Chromium editors (e.g., Monaco, Lexical, ProseMirror) often return NotSupported for IsReadOnlyAttribute.
+                // Exclude top-level browser render host container.
+                bool isTopWebContainer = className == "Chrome_RenderWidgetHostHWND" || autoId == "RootWebArea";
+                if (!isTopWebContainer) isEditableDocument = true;
+              }
+            } catch { }
+          }
+        }
+
+        bool isEditType = ct == ControlType.Edit || isEditableDocument;
+        if (!isEditType && !hasWritableValue) {
+          EmitIdle();
+          return;
+        }
+
+        string text = "";
+        if (hasWritableValue) {
+          text = ((ValuePattern)vpObj).Current.Value ?? "";
+        } else if (hasTextPattern) {
+          try { text = ((TextPattern)tpObj).DocumentRange.GetText(16384) ?? ""; } catch { }
+        }
+        // Normalize CRLF -> LF for consistent comparison with iOS/Web textarea
+        text = text.Replace("\r\n", "\n").TrimEnd('\r', '\n');
+
+        string appName = "Unknown";
+        try { appName = Process.GetProcessById(pid).ProcessName; } catch { }
+        string fieldName = el.Current.Name ?? "";
+        if (string.IsNullOrWhiteSpace(fieldName)) fieldName = isEditType ? "文字輸入框" : "編輯區";
+
+        string sessionId = Guid.NewGuid().ToString("N").Substring(0, 8);
+        IntPtr hwnd = new IntPtr(el.Current.NativeWindowHandle);
+        bool isChromium = frameworkId.Equals("Chrome", StringComparison.OrdinalIgnoreCase) ||
+                          frameworkId.Equals("Electron", StringComparison.OrdinalIgnoreCase) ||
+                          className.IndexOf("Chrome", StringComparison.OrdinalIgnoreCase) >= 0;
+
+        lock (syncLock) {
+          currentElement = el;
+          currentSessionId = sessionId;
+          lastSentText = text;
+          currentIsChromium = isChromium;
+        }
+
+        var info = new FocusFieldInfo {
+          SessionId = sessionId,
+          IsEditable = true,
+          AppName = appName,
+          FieldName = fieldName,
+          Text = text,
+          ProcessId = pid,
+          WindowHandle = hwnd
+        };
+        if (FocusChanged != null) FocusChanged(info);
+      } catch {
+        // Ignore transient COM / UIA race errors during rapid window switching
+      }
+    }
+
+    void EmitIdle() {
+      lock (syncLock) {
+        currentElement = null;
+        currentSessionId = "";
+      }
+      if (FocusChanged != null) {
+        FocusChanged(new FocusFieldInfo { SessionId = "", IsEditable = false, AppName = "", FieldName = "", Text = "" });
+      }
+    }
+
+    public bool ApplyRemoteText(string sessionId, string newText, out string error) {
+      error = null;
+      AutomationElement el;
+      string prevText;
+      bool isChromium;
+      lock (syncLock) {
+        if (currentElement == null || (!string.IsNullOrEmpty(sessionId) && sessionId != currentSessionId)) {
+          error = "輸入框焦點已切換";
+          return false;
+        }
+        el = currentElement;
+        prevText = lastSentText ?? "";
+        isChromium = currentIsChromium;
+      }
+
+      if (newText == null) newText = "";
+      newText = newText.Replace("\r\n", "\n");
+
+      try {
+        // For native Win32/WPF inputs (non-Chromium), try ValuePattern.SetValue first and verify.
+        object vpObj = null;
+        if (!isChromium && el.TryGetCurrentPattern(ValuePattern.Pattern, out vpObj)) {
+          var vp = (ValuePattern)vpObj;
+          if (!vp.Current.IsReadOnly) {
+            vp.SetValue(newText);
+            lock (syncLock) { lastSentText = newText; }
+            return true;
+          }
+        }
+
+        // For Chromium / Electron / React / Monaco / Antigravity editors, use real SendInput so frontend state updates!
+        IntPtr hwnd = new IntPtr(el.Current.NativeWindowHandle);
+        if (hwnd != IntPtr.Zero && GetForegroundWindow() != hwnd) {
+          SetForegroundWindow(hwnd);
+        }
+        try { el.SetFocus(); } catch { }
+
+        if (newText.StartsWith(prevText, StringComparison.Ordinal)) {
+          string append = newText.Substring(prevText.Length);
+          if (append.Length > 0) PasteOrTypeText(append);
+        } else if (prevText.StartsWith(newText, StringComparison.Ordinal)) {
+          int backspaces = prevText.Length - newText.Length;
+          SendVirtualKeyRepeats(0x08, backspaces);
+        } else {
+          SendCtrlA();
+          Thread.Sleep(25);
+          if (newText.Length > 0) PasteOrTypeText(newText);
+          else SendVirtualKeyRepeats(0x08, 1);
+        }
+        lock (syncLock) { lastSentText = newText; }
+        return true;
+      } catch (Exception ex) {
+        error = ex.Message;
+        return false;
+      }
+    }
+
+    void PasteOrTypeText(string text) {
+      if (SafeClipboardPaste != null) {
+        SafeClipboardPaste(text);
+      } else {
+        SendUnicodeString(text);
+      }
+    }
+
+    static void SendCtrlA() {
+      var inputs = new Input[4];
+      inputs[0].type = 1; inputs[0].data.keyboard.key = 0x11; // Ctrl down
+      inputs[1].type = 1; inputs[1].data.keyboard.key = 0x41; // A down
+      inputs[2].type = 1; inputs[2].data.keyboard.key = 0x41; inputs[2].data.keyboard.flags = 2;
+      inputs[3].type = 1; inputs[3].data.keyboard.key = 0x11; inputs[3].data.keyboard.flags = 2;
+      SendInput(4, inputs, Marshal.SizeOf(typeof(Input)));
+    }
+
+    static void SendVirtualKeyRepeats(ushort vk, int count) {
+      if (count <= 0) return;
+      var inputs = new Input[count * 2];
+      for (int i = 0; i < count; i++) {
+        inputs[i * 2].type = 1; inputs[i * 2].data.keyboard.key = vk;
+        inputs[i * 2 + 1].type = 1; inputs[i * 2 + 1].data.keyboard.key = vk; inputs[i * 2 + 1].data.keyboard.flags = 2;
+      }
+      SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(Input)));
+    }
+
+    static void SendUnicodeString(string text) {
+      if (string.IsNullOrEmpty(text)) return;
+      var inputs = new List<Input>(text.Length * 2);
+      for (int i = 0; i < text.Length; i++) {
+        ushort ch = text[i];
+        if (ch == '\r') continue;
+        if (ch == '\n') {
+          var down = new Input { type = 1 }; down.data.keyboard.key = 0x0D;
+          var up = new Input { type = 1 }; up.data.keyboard.key = 0x0D; up.data.keyboard.flags = 2;
+          inputs.Add(down); inputs.Add(up);
+        } else {
+          var down = new Input { type = 1 }; down.data.keyboard.scan = ch; down.data.keyboard.flags = 0x0004;
+          var up = new Input { type = 1 }; up.data.keyboard.scan = ch; up.data.keyboard.flags = 0x0004 | 0x0002;
+          inputs.Add(down); inputs.Add(up);
+        }
+      }
+      if (inputs.Count > 0) {
+        SendInput((uint)inputs.Count, inputs.ToArray(), Marshal.SizeOf(typeof(Input)));
+      }
+    }
+
+    public void Dispose() {
+      disposed = true;
+      if (debounceTimer != null) debounceTimer.Dispose();
+      try { Automation.RemoveAutomationFocusChangedEventHandler(handler); } catch { }
+    }
+  }
+}

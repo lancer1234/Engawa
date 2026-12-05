@@ -1,0 +1,9 @@
+bin/
+dist/
+*.exe
+*.pdb
+*.p8
+apns.json
+bridge_state.json
+.vs/
+*.user
