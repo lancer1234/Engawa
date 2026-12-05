@@ -216,13 +216,13 @@ namespace RemoteInputBridge {
                 if (ticks < minT) ticks = minT;
                 if (ticks > maxT) ticks = maxT;
               }
-              bool ok = AwaitOp(session.TryChangePlaybackPositionAsync(ticks), 1200);
+              bool ok = AwaitOp(session.TryChangePlaybackPositionAsync(ticks), 1500);
               if (!ok) {
                 Thread.Sleep(150);
-                ok = AwaitOp(session.TryChangePlaybackPositionAsync(ticks), 1200);
+                ok = AwaitOp(session.TryChangePlaybackPositionAsync(ticks), 1500);
               }
-              if (!ok && DiagnosticLog != null) {
-                DiagnosticLog(string.Format("SMTC seek failed (target={0:F1}s)", targetSec));
+              if (DiagnosticLog != null) {
+                DiagnosticLog(string.Format("SMTC seek {0:F1}s ({1}) -> {2}", targetSec, session.SourceAppUserModelId ?? "", ok ? "OK" : "Rejected"));
               }
             }
           }
@@ -274,6 +274,7 @@ namespace RemoteInputBridge {
       if (op.Status == AsyncStatus.Completed) return op.GetResults();
       var ev = new ManualResetEventSlim(false);
       op.Completed = (info, status) => { ev.Set(); };
+      if (op.Status == AsyncStatus.Completed) return op.GetResults();
       ev.Wait(timeoutMs);
       if (op.Status == AsyncStatus.Completed) return op.GetResults();
       return default(T);

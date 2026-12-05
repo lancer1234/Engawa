@@ -357,8 +357,7 @@ function connect() {
         fieldName.textContent = msg.fieldName || T.defaultField;
         const nextText = msg.text || "";
         const sameSession = prevSid === sessionId;
-        const guardEmpty = sameSession && nextText === "" && editor.value.length > 0;
-        if ((prevSid !== sessionId || editor.value !== nextText) && !guardEmpty && !(sameSession && (isComposing || sendTimer !== null))) {
+        if ((prevSid !== sessionId || editor.value !== nextText) && !(sameSession && (isComposing || sendTimer !== null))) {
           suppressInput = true;
           editor.value = nextText;
           suppressInput = false;

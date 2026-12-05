@@ -239,9 +239,6 @@ namespace RemoteInputBridge {
           return;
         }
 
-        // Never wipe non-empty phone text due to transient empty UIA reads in Chromium/Electron.
-        if (string.IsNullOrEmpty(text) && !string.IsNullOrEmpty(prev)) return;
-
         // Avoid snapping back to empty or dropping trailing newline right after a remote phone edit.
         if (prev.EndsWith("\n", StringComparison.Ordinal) &&
             string.Equals(text, prev.TrimEnd('\n'), StringComparison.Ordinal) &&
