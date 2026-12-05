@@ -38,6 +38,11 @@ namespace RemoteInputBridge {
     string lastThumbBase64 = "";
     MediaStateInfo lastState = new MediaStateInfo();
     readonly object stateLock = new object();
+    readonly object seekLock = new object();
+    bool hasPendingSeek;
+    double pendingSeekSec;
+    bool seekWorkerRunning;
+    long lastSeekTicks;
 
     public event Action<MediaStateInfo> MediaChanged;
 
@@ -126,6 +131,14 @@ namespace RemoteInputBridge {
           info.HasSession, info.AppId, info.Title, info.Artist, info.IsPlaying,
           Math.Floor(info.PositionSec), Math.Floor(info.DurationSec));
 
+        // Avoid snapping the progress bar back to old position while user is scrubbing.
+        bool inSeekCooldown = (DateTime.UtcNow.Ticks - Interlocked.Read(ref lastSeekTicks)) < TimeSpan.FromMilliseconds(900).Ticks;
+        if (!forceEmit && inSeekCooldown && sig != lastSignature) {
+          lock (stateLock) {
+            if (lastState.HasSession && info.HasSession && lastState.Title == info.Title) return;
+          }
+        }
+
         lock (stateLock) { lastState = info; }
         if (forceEmit || sig != lastSignature) {
           lastSignature = sig;
@@ -139,6 +152,21 @@ namespace RemoteInputBridge {
       if (action == "vol_up") { SendMediaKey(0xAF); return; }
       if (action == "vol_down") { SendMediaKey(0xAE); return; }
       if (action == "vol_mute") { SendMediaKey(0xAD); return; }
+
+      if (action == "seek") {
+        Interlocked.Exchange(ref lastSeekTicks, DateTime.UtcNow.Ticks);
+        bool startWorker = false;
+        lock (seekLock) {
+          pendingSeekSec = Math.Max(0, positionSec);
+          hasPendingSeek = true;
+          if (!seekWorkerRunning) {
+            seekWorkerRunning = true;
+            startWorker = true;
+          }
+        }
+        if (startWorker) ThreadPool.QueueUserWorkItem(_ => ProcessPendingSeeks());
+        return;
+      }
 
       ThreadPool.QueueUserWorkItem(_ => {
         try {
@@ -156,16 +184,44 @@ namespace RemoteInputBridge {
             AwaitOp(session.TrySkipNextAsync(), 1000);
           } else if (action == "prev") {
             AwaitOp(session.TrySkipPreviousAsync(), 1000);
-          } else if (action == "seek") {
-            var tl = session.GetTimelineProperties();
-            double start = tl != null ? tl.StartTime.TotalSeconds : 0;
-            long ticks = (long)((start + Math.Max(0, positionSec)) * 10000000.0);
-            AwaitOp(session.TryChangePlaybackPositionAsync(ticks), 1000);
           }
           Thread.Sleep(120);
           PollOnce(true);
         } catch { }
       });
+    }
+
+    void ProcessPendingSeeks() {
+      while (!disposed) {
+        double targetSec;
+        lock (seekLock) {
+          if (!hasPendingSeek) {
+            seekWorkerRunning = false;
+            return;
+          }
+          targetSec = pendingSeekSec;
+          hasPendingSeek = false;
+        }
+        try {
+          if (manager != null) {
+            var session = manager.GetCurrentSession();
+            if (session != null) {
+              var tl = session.GetTimelineProperties();
+              double start = tl != null ? tl.StartTime.TotalSeconds : 0;
+              long ticks = (long)((start + targetSec) * 10000000.0);
+              AwaitOp(session.TryChangePlaybackPositionAsync(ticks), 1000);
+            }
+          }
+          Interlocked.Exchange(ref lastSeekTicks, DateTime.UtcNow.Ticks);
+          Thread.Sleep(70);
+          bool more;
+          lock (seekLock) { more = hasPendingSeek; }
+          if (!more) {
+            Thread.Sleep(120);
+            PollOnce(true);
+          }
+        } catch { }
+      }
     }
 
     static string ReadThumbnailDataUrl(IRandomAccessStreamReference thumbRef) {
