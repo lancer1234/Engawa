@@ -18,6 +18,7 @@ $wpf = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\WPF'
   (Join-Path $root 'src\WsServer.cs') `
   (Join-Path $root 'src\ApnsSender.cs') `
   (Join-Path $root 'src\QrEncoder.cs') `
+  (Join-Path $root 'src\LanDiscovery.cs') `
   (Join-Path $root 'src\BridgeApp.cs')
 
 if ($LASTEXITCODE -ne 0) { throw 'Build failed' }

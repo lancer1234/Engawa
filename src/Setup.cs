@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Drawing;
+using System.Globalization;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -9,10 +10,13 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 [assembly: AssemblyTitle("RemoteInputBridge Setup")]
-[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
 
 public sealed class BridgeSetup : Form {
   [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+  static readonly bool IsZh = CultureInfo.CurrentUICulture.Name.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+  static string L(string zh, string en) { return IsZh ? zh : en; }
 
   readonly CheckBox chkStartup = new CheckBox();
   readonly CheckBox chkFirewall = new CheckBox();
@@ -33,49 +37,50 @@ public sealed class BridgeSetup : Form {
   const string UninstallRegPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\RemoteInputBridge";
 
   public BridgeSetup() {
-    Text = "RemoteInputBridge · 安裝精靈";
+    string uiFontName = IsZh ? "Microsoft JhengHei UI" : "Segoe UI";
+    Text = L("RemoteInputBridge · 安裝精靈", "RemoteInputBridge · Setup");
     ClientSize = new Size(480, 330);
     StartPosition = FormStartPosition.CenterScreen;
     FormBorderStyle = FormBorderStyle.FixedDialog;
     MaximizeBox = false;
     BackColor = Color.FromArgb(26, 26, 30);
     ForeColor = Color.FromArgb(240, 240, 246);
-    Font = new Font("Microsoft JhengHei UI", 9.5f);
+    Font = new Font(uiFontName, 9.5f);
 
     Controls.Add(new Label {
       Text = "RemoteInputBridge",
-      Font = new Font("Microsoft JhengHei UI", 18f, FontStyle.Bold),
+      Font = new Font(uiFontName, 18f, FontStyle.Bold),
       Location = new Point(26, 22), AutoSize = true
     });
     Controls.Add(new Label {
-      Text = "用手機打字或語音聽寫，低延遲即時同步到 Windows 輸入框與剪貼簿。",
+      Text = L("用手機打字或語音聽寫，低延遲即時同步到 Windows 輸入框與剪貼簿。", "Type or dictate on your phone and sync straight to Windows text fields and clipboard."),
       ForeColor = Color.FromArgb(172, 172, 186),
       Location = new Point(28, 60), Size = new Size(424, 36)
     });
 
-    chkStartup.Text = "登入 Windows 時自動啟動（縮到右下角工具列）";
+    chkStartup.Text = L("登入 Windows 時自動啟動（縮到右下角工具列）", "Start automatically when signing in to Windows (minimized to tray)");
     chkStartup.Checked = true;
     chkStartup.SetBounds(28, 114, 424, 24);
     Controls.Add(chkStartup);
 
-    chkFirewall.Text = "自動放行 Windows 防火牆（允許 TCP 19845 區網連線）";
+    chkFirewall.Text = L("自動放行 Windows 防火牆（TCP 19845 + UDP 19846 探索）", "Allow Windows Firewall (TCP 19845 + UDP 19846 LAN discovery)");
     chkFirewall.Checked = true;
     chkFirewall.SetBounds(28, 146, 424, 24);
     Controls.Add(chkFirewall);
 
     Controls.Add(new Label {
-      Text = "安裝路徑：" + InstallDir,
+      Text = L("安裝路徑：", "Install path: ") + InstallDir,
       ForeColor = Color.FromArgb(138, 138, 152),
-      Font = new Font("Microsoft JhengHei UI", 8.5f),
+      Font = new Font(uiFontName, 8.5f),
       Location = new Point(28, 186), Size = new Size(424, 34)
     });
 
     lblStatus.SetBounds(28, 228, 424, 24);
     lblStatus.ForeColor = Color.FromArgb(140, 210, 160);
-    lblStatus.Text = "準備安裝 v1.1.0（支援 Windows 10 / 11 x64）";
+    lblStatus.Text = L("準備安裝 v1.2.0（支援 Windows 10 / 11 x64）", "Ready to install v1.2.0 (Windows 10 / 11 x64)");
     Controls.Add(lblStatus);
 
-    btnCancel.Text = "取消";
+    btnCancel.Text = L("取消", "Cancel");
     btnCancel.SetBounds(254, 274, 92, 34);
     btnCancel.FlatStyle = FlatStyle.Flat;
     btnCancel.BackColor = Color.FromArgb(52, 52, 60);
@@ -84,7 +89,7 @@ public sealed class BridgeSetup : Form {
     btnCancel.Click += delegate { Close(); };
     Controls.Add(btnCancel);
 
-    btnInstall.Text = "安裝並啟動";
+    btnInstall.Text = L("安裝並啟動", "Install & Run");
     btnInstall.SetBounds(356, 274, 102, 34);
     btnInstall.FlatStyle = FlatStyle.Flat;
     btnInstall.BackColor = Color.FromArgb(10, 132, 255);
@@ -108,21 +113,21 @@ public sealed class BridgeSetup : Form {
     btnInstall.Enabled = false; btnCancel.Enabled = false;
     chkStartup.Enabled = false; chkFirewall.Enabled = false;
     lblStatus.ForeColor = Color.FromArgb(130, 185, 255);
-    lblStatus.Text = "正在安裝程式與設定環境…";
+    lblStatus.Text = L("正在安裝程式與設定環境…", "Installing and configuring environment...");
 
     try {
       bool doStartup = chkStartup.Checked;
       bool doFirewall = chkFirewall.Checked;
       await Task.Run(() => PerformInstall(doStartup, doFirewall));
       lblStatus.ForeColor = Color.FromArgb(140, 210, 160);
-      lblStatus.Text = "安裝完成！已為您啟動 RemoteInputBridge。";
-      btnInstall.Text = "完成";
+      lblStatus.Text = L("安裝完成！已為您啟動 RemoteInputBridge。", "Installed! RemoteInputBridge is now running.");
+      btnInstall.Text = L("完成", "Done");
       btnInstall.Click -= OnInstallClick;
       btnInstall.Click += delegate { Close(); };
       btnInstall.Enabled = true;
     } catch (Exception ex) {
       lblStatus.ForeColor = Color.Orange;
-      lblStatus.Text = "安裝失敗：" + ex.Message;
+      lblStatus.Text = L("安裝失敗：", "Install failed: ") + ex.Message;
       btnInstall.Enabled = true; btnCancel.Enabled = true;
       chkStartup.Enabled = true; chkFirewall.Enabled = true;
     } finally {
@@ -137,7 +142,7 @@ public sealed class BridgeSetup : Form {
 
     Directory.CreateDirectory(InstallDir);
     using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("RemoteInputBridge.exe")) {
-      if (s == null) throw new Exception("找不到內嵌主程式資源。");
+      if (s == null) throw new Exception(L("找不到內嵌主程式資源。", "Embedded app binary resource not found."));
       using (var fs = File.Create(ExePath)) s.CopyTo(fs);
     }
 
@@ -158,7 +163,7 @@ public sealed class BridgeSetup : Form {
     using (var uk = Registry.CurrentUser.CreateSubKey(UninstallRegPath)) {
       if (uk != null) {
         uk.SetValue("DisplayName", "RemoteInputBridge — MAKOTO LAB");
-        uk.SetValue("DisplayVersion", "1.1.2");
+        uk.SetValue("DisplayVersion", "1.2.0");
         uk.SetValue("Publisher", "MAKOTO LAB");
         uk.SetValue("InstallLocation", InstallDir);
         uk.SetValue("URLInfoAbout", "https://github.com/lancer1234/RemoteInputBridge");
@@ -171,13 +176,14 @@ public sealed class BridgeSetup : Form {
     if (firewall) {
       try {
         var psi = new ProcessStartInfo {
-          FileName = "netsh.exe",
-          Arguments = "advfirewall firewall delete rule name=\"RemoteInputBridge\" & netsh advfirewall firewall add rule name=\"RemoteInputBridge\" dir=in action=allow protocol=TCP localport=19845",
+          FileName = "cmd.exe",
+          Arguments =
+            "/c netsh advfirewall firewall delete rule name=\"RemoteInputBridge\" >nul 2>&1" +
+            " & netsh advfirewall firewall delete rule name=\"RemoteInputBridge-Discovery\" >nul 2>&1" +
+            " & netsh advfirewall firewall add rule name=\"RemoteInputBridge\" dir=in action=allow protocol=TCP localport=19845" +
+            " & netsh advfirewall firewall add rule name=\"RemoteInputBridge-Discovery\" dir=in action=allow protocol=UDP localport=19846",
           Verb = "runas", UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden
         };
-        // Use cmd.exe /c so both delete + add run cleanly in one elevation prompt
-        psi.FileName = "cmd.exe";
-        psi.Arguments = "/c netsh advfirewall firewall delete rule name=\"RemoteInputBridge\" >nul 2>&1 & netsh advfirewall firewall add rule name=\"RemoteInputBridge\" dir=in action=allow protocol=TCP localport=19845";
         var fp = Process.Start(psi);
         if (fp != null) fp.WaitForExit(10000);
       } catch {
@@ -202,7 +208,12 @@ public sealed class BridgeSetup : Form {
   }
 
   static void PerformUninstall() {
-    var r = MessageBox.Show("確定要解除安裝 RemoteInputBridge 嗎？", "RemoteInputBridge", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+    var r = MessageBox.Show(
+      L("確定要解除安裝 RemoteInputBridge 嗎？", "Are you sure you want to uninstall RemoteInputBridge?"),
+      "RemoteInputBridge",
+      MessageBoxButtons.YesNo,
+      MessageBoxIcon.Question
+    );
     if (r != DialogResult.Yes) return;
 
     foreach (var p in Process.GetProcessesByName("RemoteInputBridge")) {
@@ -216,7 +227,6 @@ public sealed class BridgeSetup : Form {
     try { Registry.CurrentUser.DeleteSubKeyTree(UninstallRegPath, false); } catch { }
     try { if (File.Exists(ShortcutPath)) File.Delete(ShortcutPath); } catch { }
 
-    // Schedule self-deletion of InstallDir after process exits
     try {
       Process.Start(new ProcessStartInfo {
         FileName = "cmd.exe",
@@ -224,7 +234,12 @@ public sealed class BridgeSetup : Form {
         WindowStyle = ProcessWindowStyle.Hidden, CreateNoWindow = true
       });
     } catch { }
-    MessageBox.Show("已完成解除安裝 RemoteInputBridge。", "RemoteInputBridge", MessageBoxButtons.OK, MessageBoxIcon.Information);
+    MessageBox.Show(
+      L("已完成解除安裝 RemoteInputBridge。", "RemoteInputBridge has been uninstalled."),
+      "RemoteInputBridge",
+      MessageBoxButtons.OK,
+      MessageBoxIcon.Information
+    );
   }
 
   [STAThread]

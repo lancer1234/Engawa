@@ -79,7 +79,8 @@ namespace RemoteInputBridge {
         // Validate pairing token in query string (?token=...)
         var mPath = Regex.Match(firstLine, @"GET\s+([^\s]+)");
         string reqPath = mPath.Success ? mPath.Groups[1].Value : "/";
-        if (!string.IsNullOrEmpty(token) && reqPath.IndexOf("token=" + token, StringComparison.Ordinal) < 0) {
+        string reqToken = ExtractQueryParam(reqPath, "token");
+        if (!string.IsNullOrEmpty(token) && !string.Equals(reqToken, token, StringComparison.Ordinal)) {
           byte[] err = Encoding.ASCII.GetBytes("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
           stream.Write(err, 0, err.Length);
           tcp.Close();
@@ -122,7 +123,18 @@ namespace RemoteInputBridge {
 
     void ServeHttp(NetworkStream stream, string firstLine) {
       if (firstLine.IndexOf("GET /health", StringComparison.OrdinalIgnoreCase) >= 0) {
-        byte[] ok = Encoding.UTF8.GetBytes("{\"ok\":true}");
+        var mPath = Regex.Match(firstLine, @"GET\s+([^\s]+)");
+        string reqPath = mPath.Success ? mPath.Groups[1].Value : "/health";
+        string reqToken = ExtractQueryParam(reqPath, "token");
+        string hostName = Environment.MachineName ?? "Windows PC";
+        string json;
+        if (reqToken != null) {
+          bool matched = !string.IsNullOrEmpty(token) && string.Equals(reqToken, token, StringComparison.Ordinal);
+          json = string.Format("{{\"ok\":true,\"name\":\"{0}\",\"tokenMatch\":{1}}}", EscapeJson(hostName), matched ? "true" : "false");
+        } else {
+          json = string.Format("{{\"ok\":true,\"name\":\"{0}\"}}", EscapeJson(hostName));
+        }
+        byte[] ok = Encoding.UTF8.GetBytes(json);
         string hdr = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " + ok.Length + "\r\nConnection: close\r\n\r\n";
         byte[] hBytes = Encoding.ASCII.GetBytes(hdr);
         stream.Write(hBytes, 0, hBytes.Length);
@@ -140,6 +152,24 @@ namespace RemoteInputBridge {
       byte[] hb = Encoding.ASCII.GetBytes(header);
       stream.Write(hb, 0, hb.Length);
       stream.Write(body, 0, body.Length);
+    }
+
+    static string ExtractQueryParam(string path, string key) {
+      if (string.IsNullOrEmpty(path)) return null;
+      int q = path.IndexOf('?');
+      if (q < 0) return null;
+      string query = path.Substring(q + 1);
+      string[] pairs = query.Split('&');
+      for (int i = 0; i < pairs.Length; i++) {
+        int eq = pairs[i].IndexOf('=');
+        if (eq <= 0) continue;
+        string k = pairs[i].Substring(0, eq);
+        if (string.Equals(k, key, StringComparison.OrdinalIgnoreCase)) {
+          try { return Uri.UnescapeDataString(pairs[i].Substring(eq + 1)); }
+          catch { return pairs[i].Substring(eq + 1); }
+        }
+      }
+      return null;
     }
 
     static string ReadHttpHeader(NetworkStream stream) {
