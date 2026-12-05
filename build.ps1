@@ -9,6 +9,7 @@ $wpf = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\WPF'
 
 & $csc /nologo /codepage:65001 /target:winexe `
   "/out:$(Join-Path $outDir 'RemoteInputBridge.exe')" `
+  "/resource:$(Join-Path $root 'web\index.html'),RemoteInputBridge.web.index.html" `
   /r:System.Windows.Forms.dll `
   /r:System.Drawing.dll `
   "/r:$(Join-Path $wpf 'UIAutomationClient.dll')" `

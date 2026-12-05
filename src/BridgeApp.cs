@@ -183,7 +183,15 @@ namespace RemoteInputBridge {
     void StartServer() {
       if (ws != null) { ws.Dispose(); ws = null; }
       string htmlPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "web", "index.html");
-      ws = new WsServer(Port, pairingToken, () => File.Exists(htmlPath) ? File.ReadAllText(htmlPath, Encoding.UTF8) : "<html><body>Missing web/index.html</body></html>");
+      ws = new WsServer(Port, pairingToken, () => {
+        if (File.Exists(htmlPath)) return File.ReadAllText(htmlPath, Encoding.UTF8);
+        try {
+          using (var s = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("RemoteInputBridge.web.index.html")) {
+            if (s != null) using (var r = new StreamReader(s, Encoding.UTF8)) return r.ReadToEnd();
+          }
+        } catch { }
+        return "<html><body>Missing web/index.html</body></html>";
+      });
       WireWsEvents();
       ws.Start();
     }

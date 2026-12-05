@@ -4,7 +4,7 @@
 
 由 [MAKOTO LAB](https://makotolab.tw/) 開發的輕量 Windows 跨裝置輸入橋接工具。讓您在電腦上點擊任意輸入框時，能直接用手機鍵盤、滑動輸入或語音聽寫即時打字回傳電腦，並隨時將電腦複製的文字一鍵同步到手機上。
 
-**[下載 Windows 最新版 (v1.0.1)](https://github.com/lancer1234/RemoteInputBridge/releases/tag/v1.0.1)** · [隱私權聲明](https://makotolab.tw/privacy/)
+**[下載 Windows 最新版 (v1.0.2)](https://github.com/lancer1234/RemoteInputBridge/releases/tag/v1.0.2)** · [隱私權聲明](https://makotolab.tw/privacy/)
 
 ---
 
