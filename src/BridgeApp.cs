@@ -235,6 +235,7 @@ namespace RemoteInputBridge {
       ws.ClientCountChanged += count => {
         if (count > 0) {
           if (lastEditableFocus != null) ws.BroadcastFocus(lastEditableFocus);
+          else ws.BroadcastFocus(new FocusFieldInfo { SessionId = "", IsEditable = false, AppName = "", FieldName = "", Text = "" });
           List<string> clipSnap;
           lock (clipboardItems) clipSnap = new List<string>(clipboardItems);
           ws.BroadcastClipboard(clipSnap);
@@ -320,7 +321,7 @@ namespace RemoteInputBridge {
       };
 
       uia.FocusChanged += info => {
-        if (info.IsEditable) lastEditableFocus = info;
+        lastEditableFocus = info.IsEditable ? info : null;
         if (ws != null) ws.BroadcastFocus(info);
         SafeUI(() => {
           lblFocus.Text = info.IsEditable
