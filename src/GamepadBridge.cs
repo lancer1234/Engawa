@@ -100,6 +100,11 @@ namespace RemoteInputBridge {
     bool pluggedIn;
     uint currentSerial = 1;
     string activeMode = "none"; // "xbox360", "ds4", "none"
+    ushort logicalButtons;
+    ushort forcedHoldMask;
+    double lastLx, lastLy, lastRx, lastRy, lastLt, lastRt;
+    readonly long[] btnPressTicks = new long[16];
+    System.Threading.Timer releaseHoldTimer;
     [DllImport("kernel32.dll")] static extern void Sleep(uint dwMilliseconds);
 
     public bool IsDriverInstalled {
@@ -123,16 +128,63 @@ namespace RemoteInputBridge {
         }
         activeMode = mode;
 
+        long now = DateTime.UtcNow.Ticks;
+        long minHoldTicks = TimeSpan.FromMilliseconds(55).Ticks;
+        ushort prev = logicalButtons;
+        ushort newForced = 0;
+        long maxWaitMs = 0;
+        for (int i = 0; i < 16; i++) {
+          ushort bit = (ushort)(1 << i);
+          bool wasDown = (prev & bit) != 0;
+          bool isDown = (buttons & bit) != 0;
+          if (!wasDown && isDown) {
+            btnPressTicks[i] = now;
+          } else if (wasDown && !isDown) {
+            long elapsed = now - btnPressTicks[i];
+            if (elapsed >= 0 && elapsed < minHoldTicks) {
+              newForced |= bit;
+              long remMs = (minHoldTicks - elapsed) / TimeSpan.TicksPerMillisecond + 2;
+              if (remMs > maxWaitMs) maxWaitMs = remMs;
+            }
+          }
+        }
+        logicalButtons = buttons;
+        forcedHoldMask = (ushort)((forcedHoldMask & ~buttons) | newForced);
+        lastLx = lx; lastLy = ly; lastRx = rx; lastRy = ry; lastLt = lt; lastRt = rt;
+
+        if (maxWaitMs > 0) {
+          if (releaseHoldTimer == null) {
+            releaseHoldTimer = new System.Threading.Timer(_ => FlushHeldButtons(), null, (int)maxWaitMs, System.Threading.Timeout.Infinite);
+          } else {
+            releaseHoldTimer.Change((int)maxWaitMs, System.Threading.Timeout.Infinite);
+          }
+        }
+
+        ushort effective = (ushort)(logicalButtons | forcedHoldMask);
         if (mode == "ds4") {
-          SubmitDs4(buttons, lx, ly, rx, ry, lt, rt);
+          SubmitDs4(effective, lx, ly, rx, ry, lt, rt);
         } else {
-          SubmitXusb(buttons, lx, ly, rx, ry, lt, rt);
+          SubmitXusb(effective, lx, ly, rx, ry, lt, rt);
+        }
+      }
+    }
+
+    void FlushHeldButtons() {
+      lock (lockObj) {
+        if (forcedHoldMask == 0 || !pluggedIn) return;
+        forcedHoldMask = 0;
+        if (activeMode == "ds4") {
+          SubmitDs4(logicalButtons, lastLx, lastLy, lastRx, lastRy, lastLt, lastRt);
+        } else if (activeMode == "xbox360") {
+          SubmitXusb(logicalButtons, lastLx, lastLy, lastRx, lastRy, lastLt, lastRt);
         }
       }
     }
 
     public void ResetState() {
       lock (lockObj) {
+        logicalButtons = 0;
+        forcedHoldMask = 0;
         if (pluggedIn) {
           if (activeMode == "ds4") SubmitDs4(0, 0, 0, 0, 0, 0, 0);
           else SubmitXusb(0, 0, 0, 0, 0, 0, 0);
@@ -327,6 +379,7 @@ namespace RemoteInputBridge {
     }
 
     public void Dispose() {
+      if (releaseHoldTimer != null) releaseHoldTimer.Dispose();
       Unplug();
     }
   }
