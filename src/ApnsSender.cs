@@ -193,17 +193,21 @@ namespace RemoteInputBridge {
         var psi = new ProcessStartInfo {
           FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "curl.exe"),
           Arguments = string.Format(
-            "-sS -i -X POST \"{0}\" -H \"content-type: application/json\"{1} -d @-",
+            "-sS -i -X POST \"{0}\" -H \"content-type: application/json; charset=utf-8\"{1} --data-binary @-",
             url, clientHeader
           ),
           UseShellExecute = false,
           RedirectStandardInput = true,
           RedirectStandardOutput = true,
           RedirectStandardError = true,
+          StandardOutputEncoding = Encoding.UTF8,
+          StandardErrorEncoding = Encoding.UTF8,
           CreateNoWindow = true
         };
         using (var p = Process.Start(psi)) {
-          p.StandardInput.Write(jsonBody);
+          byte[] utf8 = new UTF8Encoding(false).GetBytes(jsonBody);
+          p.StandardInput.BaseStream.Write(utf8, 0, utf8.Length);
+          p.StandardInput.BaseStream.Flush();
           p.StandardInput.Close();
           string stdout = p.StandardOutput.ReadToEnd();
           string stderr = p.StandardError.ReadToEnd();
@@ -225,17 +229,21 @@ namespace RemoteInputBridge {
         var psi = new ProcessStartInfo {
           FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "curl.exe"),
           Arguments = string.Format(
-            "-sS -i --http2 -X POST \"{0}\" -H \"authorization: bearer {1}\" -H \"apns-topic: {2}\" -H \"apns-push-type: {3}\" -H \"apns-priority: 10\" -d @-",
+            "-sS -i --http2 -X POST \"{0}\" -H \"authorization: bearer {1}\" -H \"apns-topic: {2}\" -H \"apns-push-type: {3}\" -H \"apns-priority: 10\" --data-binary @-",
             url, jwt, topic, pushType
           ),
           UseShellExecute = false,
           RedirectStandardInput = true,
           RedirectStandardOutput = true,
           RedirectStandardError = true,
+          StandardOutputEncoding = Encoding.UTF8,
+          StandardErrorEncoding = Encoding.UTF8,
           CreateNoWindow = true
         };
         using (var p = Process.Start(psi)) {
-          p.StandardInput.Write(jsonBody);
+          byte[] utf8 = new UTF8Encoding(false).GetBytes(jsonBody);
+          p.StandardInput.BaseStream.Write(utf8, 0, utf8.Length);
+          p.StandardInput.BaseStream.Flush();
           p.StandardInput.Close();
           string stdout = p.StandardOutput.ReadToEnd();
           string stderr = p.StandardError.ReadToEnd();
