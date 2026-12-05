@@ -10,7 +10,7 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 [assembly: AssemblyTitle("RemoteInputBridge Setup")]
-[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyVersion("1.3.1.0")]
 
 public sealed class BridgeSetup : Form {
   [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
@@ -77,7 +77,7 @@ public sealed class BridgeSetup : Form {
 
     lblStatus.SetBounds(28, 228, 424, 24);
     lblStatus.ForeColor = Color.FromArgb(140, 210, 160);
-    lblStatus.Text = L("準備安裝 v1.3.0（支援 Windows 10 / 11 x64）", "Ready to install v1.3.0 (Windows 10 / 11 x64)");
+    lblStatus.Text = L("準備安裝 v1.3.1（支援 Windows 10 / 11 x64）", "Ready to install v1.3.1 (Windows 10 / 11 x64)");
     Controls.Add(lblStatus);
 
     btnCancel.Text = L("取消", "Cancel");
@@ -163,7 +163,7 @@ public sealed class BridgeSetup : Form {
     using (var uk = Registry.CurrentUser.CreateSubKey(UninstallRegPath)) {
       if (uk != null) {
         uk.SetValue("DisplayName", "RemoteInputBridge — MAKOTO LAB");
-        uk.SetValue("DisplayVersion", "1.3.0");
+        uk.SetValue("DisplayVersion", "1.3.1");
         uk.SetValue("Publisher", "MAKOTO LAB");
         uk.SetValue("InstallLocation", InstallDir);
         uk.SetValue("URLInfoAbout", "https://github.com/lancer1234/RemoteInputBridge");

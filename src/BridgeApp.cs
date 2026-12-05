@@ -29,7 +29,7 @@ namespace RemoteInputBridge {
     [DllImport("user32.dll", SetLastError = true)] static extern bool RemoveClipboardFormatListener(IntPtr hwnd);
 
     const int Port = 19845;
-    const string AppVersion = "1.3.0";
+    const string AppVersion = "1.3.1";
     const int PushHotkeyId = 0x5249;
     const int WM_CLIPBOARDUPDATE = 0x031D;
     const int MaxClipboardItems = 20;
@@ -551,20 +551,27 @@ namespace RemoteInputBridge {
 
     void CaptureClipboard(bool broadcast) {
       if (suppressClipboard) return;
-      try {
-        if (!Clipboard.ContainsText()) return;
-        string text = Clipboard.GetText();
-        if (string.IsNullOrWhiteSpace(text) || text.Length > 65536) return;
-        List<string> snap;
-        lock (clipboardItems) {
-          if (clipboardItems.Count > 0 && clipboardItems[0] == text) return;
-          clipboardItems.Remove(text);
-          clipboardItems.Insert(0, text);
-          if (clipboardItems.Count > MaxClipboardItems) clipboardItems.RemoveRange(MaxClipboardItems, clipboardItems.Count - MaxClipboardItems);
-          snap = new List<string>(clipboardItems);
+      for (int attempt = 0; attempt < 4; attempt++) {
+        try {
+          if (!Clipboard.ContainsText()) return;
+          string text = Clipboard.GetText();
+          if (string.IsNullOrWhiteSpace(text) || text.Length > 65536) return;
+          List<string> snap;
+          lock (clipboardItems) {
+            if (clipboardItems.Count > 0 && clipboardItems[0] == text) return;
+            clipboardItems.Remove(text);
+            clipboardItems.Insert(0, text);
+            if (clipboardItems.Count > MaxClipboardItems) clipboardItems.RemoveRange(MaxClipboardItems, clipboardItems.Count - MaxClipboardItems);
+            snap = new List<string>(clipboardItems);
+          }
+          if (broadcast && ws != null) ws.BroadcastClipboard(snap);
+          return;
+        } catch (ExternalException) {
+          Thread.Sleep(25);
+        } catch {
+          return;
         }
-        if (broadcast && ws != null) ws.BroadcastClipboard(snap);
-      } catch { }
+      }
     }
 
     void SafeUI(Action act) {
