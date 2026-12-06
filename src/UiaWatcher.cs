@@ -560,6 +560,50 @@ namespace RemoteInputBridge {
       }
     }
 
+    public bool TryGetForegroundBrowserUrl(out string url, out string title) {
+      url = "";
+      title = "";
+      try {
+        IntPtr fg = GetForegroundWindow();
+        if (fg == IntPtr.Zero) return false;
+        var root = AutomationElement.FromHandle(fg);
+        if (root == null) return false;
+        try { title = root.Current.Name ?? ""; } catch { }
+
+        var edits = root.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit));
+        if (edits == null) return false;
+        for (int i = 0; i < edits.Count; i++) {
+          var ed = edits[i];
+          string val = "";
+          try {
+            object vpObj;
+            if (ed.TryGetCurrentPattern(ValuePattern.Pattern, out vpObj)) {
+              val = (((ValuePattern)vpObj).Current.Value ?? "").Trim();
+            }
+          } catch { }
+          if (string.IsNullOrEmpty(val) || val.IndexOf(' ') >= 0) continue;
+          if (val.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+              val.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) {
+            url = val;
+            return true;
+          }
+          // Chrome/Edge often omit "https://" in the address bar ValuePattern
+          string name = "";
+          try { name = ed.Current.Name ?? ""; } catch { }
+          bool looksLikeAddressBar =
+            name.IndexOf("網址", StringComparison.OrdinalIgnoreCase) >= 0 ||
+            name.IndexOf("Address", StringComparison.OrdinalIgnoreCase) >= 0 ||
+            name.IndexOf("搜尋", StringComparison.OrdinalIgnoreCase) >= 0 ||
+            name.IndexOf("Search", StringComparison.OrdinalIgnoreCase) >= 0;
+          if (looksLikeAddressBar && val.Contains(".")) {
+            url = "https://" + val;
+            return true;
+          }
+        }
+      } catch { }
+      return false;
+    }
+
     public void Dispose() {
       disposed = true;
       if (debounceTimer != null) debounceTimer.Dispose();

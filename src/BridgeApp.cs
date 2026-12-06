@@ -33,6 +33,7 @@ namespace RemoteInputBridge {
     const int Port = 19845;
     const string AppVersion = "1.4.9";
     const int PushHotkeyId = 0x5249;
+    const int ShareUrlHotkeyId = 0x524A;
     const int WM_CLIPBOARDUPDATE = 0x031D;
     const int MaxClipboardItems = 20;
 
@@ -108,20 +109,13 @@ namespace RemoteInputBridge {
       Font = new Font(uiFontName, 9.5f);
       AllowDrop = true;
       DragEnter += delegate(object s, DragEventArgs e) {
-        if (e.Data.GetDataPresent(DataFormats.FileDrop) || e.Data.GetDataPresent(DataFormats.UnicodeText)) {
-          e.Effect = DragDropEffects.Copy;
+        if (HasSupportedDropData(e.Data)) {
+          e.Effect = ChooseDropEffect(e.AllowedEffect);
         }
       };
       DragDrop += delegate(object s, DragEventArgs e) {
-        if (e.Data.GetDataPresent(DataFormats.FileDrop)) {
-          var files = e.Data.GetData(DataFormats.FileDrop) as string[];
-          if (files != null) {
-            foreach (var f in files) ShareTargetToPhone(f);
-          }
-        } else if (e.Data.GetDataPresent(DataFormats.UnicodeText)) {
-          var txt = e.Data.GetData(DataFormats.UnicodeText) as string;
-          if (!string.IsNullOrWhiteSpace(txt)) ShareTargetToPhone(txt);
-        }
+        var targets = ExtractDroppedTargets(e.Data);
+        foreach (var t in targets) ShareTargetToPhone(t);
       };
 
       suppressClearTimer.Interval = 180;
@@ -293,6 +287,7 @@ namespace RemoteInputBridge {
       tray.DoubleClick += delegate { Show(); WindowState = FormWindowState.Normal; Activate(); };
       var menu = new ContextMenuStrip();
       menu.Items.Add(L("顯示視窗", "Show Window"), null, delegate { Show(); WindowState = FormWindowState.Normal; Activate(); });
+      menu.Items.Add(L("傳送目前網頁 (Ctrl+Alt+S)", "Send Active Webpage (Ctrl+Alt+S)"), null, delegate { ShareForegroundBrowserUrl(); });
       menu.Items.Add(L("傳送檔案到手機…", "Send File to Phone..."), null, delegate {
         using (var dlg = new OpenFileDialog { Title = L("選擇要傳送到手機的檔案", "Choose a file to send to your phone") }) {
           if (dlg.ShowDialog() == DialogResult.OK) ShareTargetToPhone(dlg.FileName);
@@ -942,6 +937,7 @@ namespace RemoteInputBridge {
       int dark = 1;
       try { DwmSetWindowAttribute(Handle, 20, ref dark, 4); } catch { }
       RegisterHotKey(Handle, PushHotkeyId, 0x4003, 0x50); // Ctrl + Alt + P
+      RegisterHotKey(Handle, ShareUrlHotkeyId, 0x4003, 0x53); // Ctrl + Alt + S
       AddClipboardFormatListener(Handle);
       CaptureClipboard(false);
     }
@@ -955,6 +951,10 @@ namespace RemoteInputBridge {
       }
       if (m.Msg == 0x312 && m.WParam.ToInt32() == PushHotkeyId) {
         SendTestPush();
+        return;
+      }
+      if (m.Msg == 0x312 && m.WParam.ToInt32() == ShareUrlHotkeyId) {
+        ShareForegroundBrowserUrl();
         return;
       }
       base.WndProc(ref m);
@@ -1116,6 +1116,7 @@ namespace RemoteInputBridge {
       if (disposing) {
         if (IsHandleCreated) RemoveClipboardFormatListener(Handle);
         UnregisterHotKey(Handle, PushHotkeyId);
+        UnregisterHotKey(Handle, ShareUrlHotkeyId);
         suppressClearTimer.Dispose();
         clipPollTimer.Dispose();
         if (liveActivityDebounceTimer != null) liveActivityDebounceTimer.Dispose();
@@ -1128,6 +1129,83 @@ namespace RemoteInputBridge {
         if (ws != null) ws.Dispose();
       }
       base.Dispose(disposing);
+    }
+
+    void ShareForegroundBrowserUrl() {
+      string url, title;
+      if (uia != null && uia.TryGetForegroundBrowserUrl(out url, out title) && !string.IsNullOrEmpty(url)) {
+        string label = string.IsNullOrWhiteSpace(title) ? url : title;
+        QueuePendingOrSend(null, url, label, label, "url");
+        Log(L("已傳送目前網頁至手機：" + url, "Shared active webpage to phone: " + url));
+        try {
+          tray.ShowBalloonTip(1600, "RemoteInputBridge", L("已傳送網頁到手機：", "Sent webpage to phone: ") + label, ToolTipIcon.Info);
+        } catch { }
+      } else {
+        Log(L("未偵測到前景瀏覽器網址，請先切到 Chrome / Edge 視窗再按 Ctrl+Alt+S。", "No active browser URL detected. Focus Chrome / Edge and press Ctrl+Alt+S."));
+      }
+    }
+
+    static bool HasSupportedDropData(IDataObject data) {
+      if (data == null) return false;
+      return data.GetDataPresent(DataFormats.FileDrop) ||
+             data.GetDataPresent("UniformResourceLocatorW") ||
+             data.GetDataPresent("UniformResourceLocator") ||
+             data.GetDataPresent(DataFormats.UnicodeText) ||
+             data.GetDataPresent(DataFormats.Text) ||
+             data.GetDataPresent(DataFormats.Html);
+    }
+
+    static DragDropEffects ChooseDropEffect(DragDropEffects allowed) {
+      if ((allowed & DragDropEffects.Copy) != 0) return DragDropEffects.Copy;
+      if ((allowed & DragDropEffects.Link) != 0) return DragDropEffects.Link;
+      if ((allowed & DragDropEffects.Move) != 0) return DragDropEffects.Move;
+      return DragDropEffects.None;
+    }
+
+    static string ReadDropStreamString(IDataObject data, string format, Encoding enc) {
+      try {
+        if (!data.GetDataPresent(format)) return null;
+        var ms = data.GetData(format) as MemoryStream;
+        if (ms == null) return null;
+        string s = enc.GetString(ms.ToArray());
+        int nul = s.IndexOf('\0');
+        if (nul >= 0) s = s.Substring(0, nul);
+        return s.Trim();
+      } catch {
+        return null;
+      }
+    }
+
+    static List<string> ExtractDroppedTargets(IDataObject data) {
+      var list = new List<string>();
+      if (data == null) return list;
+      if (data.GetDataPresent(DataFormats.FileDrop)) {
+        var files = data.GetData(DataFormats.FileDrop) as string[];
+        if (files != null) {
+          foreach (var f in files) {
+            if (!string.IsNullOrWhiteSpace(f) && File.Exists(f)) list.Add(f);
+          }
+        }
+        if (list.Count > 0) return list;
+      }
+      string urlW = ReadDropStreamString(data, "UniformResourceLocatorW", Encoding.Unicode);
+      if (!string.IsNullOrWhiteSpace(urlW)) { list.Add(urlW); return list; }
+      string urlA = ReadDropStreamString(data, "UniformResourceLocator", Encoding.ASCII);
+      if (!string.IsNullOrWhiteSpace(urlA)) { list.Add(urlA); return list; }
+      if (data.GetDataPresent(DataFormats.UnicodeText)) {
+        string t = (data.GetData(DataFormats.UnicodeText) as string ?? "").Trim();
+        if (!string.IsNullOrEmpty(t)) { list.Add(t); return list; }
+      }
+      if (data.GetDataPresent(DataFormats.Text)) {
+        string t = (data.GetData(DataFormats.Text) as string ?? "").Trim();
+        if (!string.IsNullOrEmpty(t)) { list.Add(t); return list; }
+      }
+      if (data.GetDataPresent(DataFormats.Html)) {
+        string html = data.GetData(DataFormats.Html) as string ?? "";
+        var m = System.Text.RegularExpressions.Regex.Match(html, @"href\s*=\s*[""']([^""']+)[""']", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (m.Success) { list.Add(m.Groups[1].Value.Trim()); return list; }
+      }
+      return list;
     }
 
     void ToggleDropZone() {
@@ -1301,8 +1379,8 @@ namespace RemoteInputBridge {
         dropBox.Click += delegate { pickAndSend(); };
 
         dropBox.DragEnter += delegate(object s, DragEventArgs e) {
-          if (e.Data.GetDataPresent(DataFormats.FileDrop) || e.Data.GetDataPresent(DataFormats.UnicodeText)) {
-            e.Effect = DragDropEffects.Copy;
+          if (HasSupportedDropData(e.Data)) {
+            e.Effect = ChooseDropEffect(e.AllowedEffect);
             dragActive = true;
             dropBox.Invalidate();
           }
@@ -1314,25 +1392,15 @@ namespace RemoteInputBridge {
         dropBox.DragDrop += delegate(object s, DragEventArgs e) {
           dragActive = false;
           dropBox.Invalidate();
-          if (e.Data.GetDataPresent(DataFormats.FileDrop)) {
-            var files = e.Data.GetData(DataFormats.FileDrop) as string[];
-            var valid = new List<string>();
-            if (files != null) {
-              foreach (var f in files) {
-                if (!string.IsNullOrWhiteSpace(f) && File.Exists(f)) {
-                  onDropTarget(f);
-                  valid.Add(f);
-                }
-              }
-            }
-            if (valid.Count > 0) markSentItems(valid.ToArray(), null);
-          } else if (e.Data.GetDataPresent(DataFormats.UnicodeText)) {
-            string dropped = e.Data.GetData(DataFormats.UnicodeText) as string;
-            if (!string.IsNullOrWhiteSpace(dropped)) {
-              onDropTarget(dropped);
-              markSentItems(null, dropped);
-            }
+          var targets = ExtractDroppedTargets(e.Data);
+          if (targets.Count == 0) return;
+          var fileItems = new List<string>();
+          foreach (var t in targets) {
+            onDropTarget(t);
+            if (File.Exists(t)) fileItems.Add(t);
           }
+          if (fileItems.Count > 0) markSentItems(fileItems.ToArray(), null);
+          else markSentItems(null, targets[0]);
         };
         Controls.Add(dropBox);
 

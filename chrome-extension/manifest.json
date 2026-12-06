@@ -1,0 +1,20 @@
+{
+  "manifest_version": 3,
+  "name": "RemoteInputBridge — 傳送到手機",
+  "version": "1.4.9",
+  "description": "在 Chrome 右鍵或工具列一鍵將目前網頁／連結傳送到 iPhone（RemoteInputBridge）。",
+  "permissions": ["activeTab", "contextMenus"],
+  "host_permissions": ["http://127.0.0.1:19845/*"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "傳送目前網頁到手機 (RemoteInputBridge)",
+    "default_icon": {
+      "128": "icon128.png"
+    }
+  },
+  "icons": {
+    "128": "icon128.png"
+  }
+}

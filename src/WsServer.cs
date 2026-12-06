@@ -91,7 +91,7 @@ namespace RemoteInputBridge {
         bool isWs = header.IndexOf("Upgrade: websocket", StringComparison.OrdinalIgnoreCase) >= 0;
 
         if (!isWs) {
-          ServeHttp(tcp, stream, firstLine);
+          ServeHttp(tcp, stream, firstLine, header);
           tcp.Close();
           return;
         }
@@ -175,7 +175,7 @@ namespace RemoteInputBridge {
       return id;
     }
 
-    void ServeHttp(TcpClient tcp, NetworkStream stream, string firstLine) {
+    void ServeHttp(TcpClient tcp, NetworkStream stream, string firstLine, string reqHeader) {
       if (firstLine.IndexOf("GET /local-send", StringComparison.OrdinalIgnoreCase) >= 0) {
         var remoteEp = tcp.Client.RemoteEndPoint as IPEndPoint;
         if (remoteEp == null || !IPAddress.IsLoopback(remoteEp.Address)) {
@@ -185,7 +185,8 @@ namespace RemoteInputBridge {
         var mPath = Regex.Match(firstLine, @"GET\s+([^\s]+)");
         string reqPath = mPath.Success ? mPath.Groups[1].Value : "/local-send";
         string reqToken = ExtractQueryParam(reqPath, "token");
-        if (!string.IsNullOrEmpty(token) && !string.Equals(reqToken, token, StringComparison.Ordinal)) {
+        bool isChromeExt = reqHeader != null && Regex.IsMatch(reqHeader, @"^Origin:\s*chrome-extension://", RegexOptions.Multiline | RegexOptions.IgnoreCase);
+        if (!isChromeExt && !string.IsNullOrEmpty(token) && !string.Equals(reqToken, token, StringComparison.Ordinal)) {
           WriteSimpleResponse(stream, "403 Forbidden", "text/plain", "Forbidden");
           return;
         }
