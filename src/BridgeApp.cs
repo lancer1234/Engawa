@@ -30,7 +30,7 @@ namespace RemoteInputBridge {
     [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
 
     const int Port = 19845;
-    const string AppVersion = "1.4.7";
+    const string AppVersion = "1.4.8";
     const int PushHotkeyId = 0x5249;
     const int WM_CLIPBOARDUPDATE = 0x031D;
     const int MaxClipboardItems = 20;
@@ -512,19 +512,20 @@ namespace RemoteInputBridge {
             string remoteVer = tag.TrimStart('v', 'V');
             Version vRemote, vLocal;
             if (Version.TryParse(remoteVer, out vRemote) && Version.TryParse(AppVersion, out vLocal) && vRemote > vLocal) {
-              string url = "https://github.com/lancer1234/RemoteInputBridge/releases/tag/" + tag;
+              string pageUrl = "https://github.com/lancer1234/RemoteInputBridge/releases/tag/" + tag;
+              string setupUrl = "https://github.com/lancer1234/RemoteInputBridge/releases/download/" + tag + "/RemoteInputBridge-Setup.exe";
               SafeUI(() => {
-                Log(L("發現新版本 " + tag + "：", "New version available (" + tag + "): ") + url);
+                Log(L("發現新版本 " + tag + "：", "New version available (" + tag + "): ") + pageUrl);
                 if (userTriggered) {
                   var res = MessageBox.Show(
-                    L("發現新版本 " + tag + "（目前為 v" + AppVersion + "）。\n是否前往 GitHub 下載更新？",
-                      "New version " + tag + " is available (current: v" + AppVersion + ").\nOpen the GitHub Releases page?"),
+                    L("發現新版本 " + tag + "（目前為 v" + AppVersion + "）。\n是否立即自動下載並原地更新？",
+                      "New version " + tag + " is available (current: v" + AppVersion + ").\nDownload and install update now?"),
                     "RemoteInputBridge",
                     MessageBoxButtons.YesNo,
                     MessageBoxIcon.Information
                   );
                   if (res == DialogResult.Yes) {
-                    try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
+                    DownloadAndInstallUpdate(tag, setupUrl, pageUrl);
                   }
                 }
               });
@@ -541,6 +542,27 @@ namespace RemoteInputBridge {
           if (userTriggered) {
             SafeUI(() => Log(L("檢查更新失敗：" + ex.Message, "Update check failed: " + ex.Message)));
           }
+        }
+      });
+    }
+
+    void DownloadAndInstallUpdate(string tag, string setupUrl, string fallbackUrl) {
+      Log(L("正在背景下載 " + tag + " 安裝檔…", "Downloading update " + tag + "..."));
+      ThreadPool.QueueUserWorkItem(_ => {
+        string tempPath = Path.Combine(Path.GetTempPath(), "RemoteInputBridge-Setup-" + tag + ".exe");
+        try {
+          ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | SecurityProtocolType.Tls;
+          using (var wc = new WebClient()) {
+            wc.Headers.Add("User-Agent", "RemoteInputBridge/" + AppVersion);
+            wc.DownloadFile(setupUrl, tempPath);
+          }
+          SafeUI(() => Log(L("下載完成，正在重新啟動並套用更新…", "Download complete. Restarting to apply update...")));
+          Process.Start(new ProcessStartInfo(tempPath, "--silent") { UseShellExecute = true });
+        } catch (Exception ex) {
+          SafeUI(() => {
+            Log(L("自動更新失敗：" + ex.Message, "Auto-update failed: " + ex.Message));
+            try { Process.Start(new ProcessStartInfo(fallbackUrl) { UseShellExecute = true }); } catch { }
+          });
         }
       });
     }

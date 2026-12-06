@@ -4,7 +4,7 @@
 
 由 [MAKOTO LAB](https://makotolab.tw/) 開發的輕量 Windows 跨裝置輸入橋接工具。讓您在電腦上點擊任意輸入框時，能直接用手機鍵盤、滑動輸入或語音聽寫即時打字回傳電腦，並隨時將電腦複製的文字一鍵同步到手機上。
 
-**[下載 Windows 安裝檔 (v1.4.7)](https://github.com/lancer1234/RemoteInputBridge/releases/tag/v1.4.7)** · [所有版本 Releases](https://github.com/lancer1234/RemoteInputBridge/releases) · [官方介紹頁](https://makotolab.tw/projects/remote-input-bridge/) · [隱私權聲明](https://makotolab.tw/privacy/)
+**[下載 Windows 安裝檔 (v1.4.8)](https://github.com/lancer1234/RemoteInputBridge/releases/tag/v1.4.8)** · [所有版本 Releases](https://github.com/lancer1234/RemoteInputBridge/releases) · [官方介紹頁](https://makotolab.tw/projects/remote-input-bridge/) · [隱私權聲明](https://makotolab.tw/privacy/)
 
 ---
 
@@ -16,13 +16,14 @@
 - **同步輸入**：電腦點擊任意輸入框（Chrome、記事本、LINE、ChatGPT、VS Code 等），手機端即時帶入內容，打字與聽寫直接同步寫入電腦（支援各種中文輸入法開啟狀態不亂碼）。
 - **Windows 剪貼簿同步**：在 Windows 按 `Ctrl + C` 複製任何文字，手機端「Windows 剪貼簿」分頁立即顯示歷史清單，點一下即可複製到手機。
 
-### 2. 選配 iOS 原生 App（解鎖完整生態系體驗）
-> *iOS 版 App 準備於 App Store 上架中（即將公開下載連結）。*
+### 2. 選配 iOS 原生 App（免費下載 · 單次買斷 Pro，無廣告）
+> *iOS 版 App 準備於 App Store 上架中（支援 iPhone / iPad / iPhone Duo）。*
 
-搭配 iOS 原生 App 可額外解鎖：
-- **動態島（Live Activity）即時同步**：鎖定畫面與動態島即時顯示目前電腦聚焦的應用程式與欄位名稱，點一下秒開輸入畫面。
-- **背景喚醒推播**：在 Windows 按 **`Ctrl + Alt + P`**（或點「測試推播」），即可喚醒手機一鍵進入編輯模式。
-- **區網自動探索 & QR Code 一秒配對**：支援 Bonjour mDNS 自動探索同 Wi-Fi 下的 Windows 電腦（支援多台電腦辨識與 DHCP IP 變更自動重連），亦可內建相機掃碼記憶配對碼與推播憑證。
+免費下載即可使用區網自動探索、即時打字與基礎剪貼簿；單次買斷 Pro 可額外解鎖：
+- **動態島（Live Activity）& 背景喚醒推播**：鎖定畫面與動態島即時顯示電腦輸入框，按 **`Ctrl + Alt + P`** 一鍵喚醒手機進入編輯。
+- **多媒體遙控器**：即時顯示電腦播放封面、進度條拖曳、上下首與系統音量控制。
+- **Xbox 360 / PS4 虛擬手把 & 無線觸控板**：支援雙類比搖桿震動回饋、Steam 辨識，以及單指移動／點擊、雙指右鍵與捲動的 Trackpad。
+- **區網自動探索 & 控制中心快捷鍵**：Bonjour 自動抓電腦與 DHCP IP 變更自動修復，支援 iPhone 動作按鈕與控制中心一鍵開啟。
 
 ---
 
@@ -36,7 +37,7 @@
    - **安裝虛擬遊戲手把驅動**（內嵌官方簽章版 `ViGEmBus`，為 iOS App Pro 版 Xbox 360 / PS4 手把功能預作準備）
 3. 點擊「**安裝並啟動**」，程式會自動完成安裝、建立開始功能表捷徑並開啟主視窗。
 4. 確保手機與電腦連在**同一個 Wi-Fi 區域網路**，用手機開啟顯示的網址或以 iOS App 掃描 QR Code 即可開始使用。
-5. 日後如需移除，可隨時至 Windows「設定 → 應用程式 → 已安裝的應用程式」找到 **RemoteInputBridge — MAKOTO LAB** 一鍵乾淨解除安裝。
+5. 日後主視窗內點選「**檢查更新**」即可一鍵自動下載安裝包原地升級；如需移除，可至 Windows「設定 → 應用程式 → 已安裝的應用程式」找到 **RemoteInputBridge — MAKOTO LAB** 一鍵乾淨解除安裝。
 
 ---
 
