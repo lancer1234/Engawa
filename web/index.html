@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="apple-itunes-app" content="app-id=6843201241">
 <title>RemoteInputBridge · 電腦同步輸入</title>
 <style>
 * { box-sizing: border-box; }
@@ -115,13 +116,46 @@ button:active { opacity: .8; }
   background: #0a84ff; color: #fff; font-size: 15px; font-weight: 600;
   padding: 13px 16px; border-radius: 12px;
 }
+.ios-banner {
+  display: none; background: #1c1d24; border: 1px solid #2e3344; border-radius: 14px;
+  padding: 12px 13px; margin-bottom: 12px; flex-direction: column; gap: 10px;
+}
+.ios-banner.show { display: flex; }
+.ios-banner-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.ios-banner-title { font-size: 14px; font-weight: 700; color: #fff; }
+.ios-banner-sub { font-size: 12px; color: #9ea3b4; margin-top: 2px; line-height: 1.4; }
+.ios-banner-close {
+  flex: 0 0 auto; width: 24px; height: 24px; border-radius: 99px;
+  background: #2a2c36; color: #9ea3b4; font-size: 13px; line-height: 24px;
+  text-align: center; padding: 0; border: 0; cursor: pointer;
+}
+.ios-banner-actions { display: flex; gap: 8px; }
+.ios-banner-actions a {
+  flex: 1; text-align: center; text-decoration: none; font-size: 13px; font-weight: 600;
+  padding: 9px 10px; border-radius: 10px; white-space: nowrap;
+}
+.ios-btn-open { background: #0a84ff; color: #fff; }
+.ios-btn-store { background: #2a2d38; color: #f2f2f7; }
 </style>
 </head>
 <body>
 <header>
   <div class="badge"><span id="dot" class="dot"></span><span id="connText">連線中…</span></div>
-  <span style="font-size:12px;color:#8e8e9a">RemoteInputBridge</span>
+  <span style="font-size:12px;color:#8e8e9a">RemoteInput</span>
 </header>
+<div id="iosBanner" class="ios-banner">
+  <div class="ios-banner-top">
+    <div>
+      <div id="iosBannerTitle" class="ios-banner-title">RemoteInput for iOS</div>
+      <div id="iosBannerSub" class="ios-banner-sub">使用原生 App 解鎖傳檔、無損截圖、觸控板、手把與動態島</div>
+    </div>
+    <button id="iosBannerClose" class="ios-banner-close" type="button" aria-label="Close">×</button>
+  </div>
+  <div class="ios-banner-actions">
+    <a id="iosOpenApp" class="ios-btn-open" href="#">在 App 開啟並配對</a>
+    <a id="iosStoreLink" class="ios-btn-store" href="https://apps.apple.com/app/remoteinput/id6843201241" target="_blank" rel="noreferrer">App Store 下載 ↗</a>
+  </div>
+</div>
 <div class="tabs">
   <div class="tab active" data-tab="input">同步輸入</div>
   <div class="tab" data-tab="clip">剪貼簿</div>
@@ -255,7 +289,7 @@ document.getElementById("proWrap").innerHTML = isZh ? `
     </div>
     <div class="pro-card-desc">不用每次掃 QR Code，支援 iPhone 動作按鈕與 Windows 端 Ctrl + Alt + P 推播喚醒。</div>
   </div>
-  <a class="pro-cta" href="https://makotolab.tw/projects/remote-input-bridge/" target="_blank" rel="noreferrer">查看 iOS App 與 Pro 介紹 ↗</a>
+  <a class="pro-cta" href="https://apps.apple.com/app/remoteinput/id6843201241" target="_blank" rel="noreferrer">前往 App Store 免費下載（Pro 7 天試用）↗</a>
 ` : `
   <div class="pro-top">
     <div class="di-pill">
@@ -309,8 +343,27 @@ document.getElementById("proWrap").innerHTML = isZh ? `
     </div>
     <div class="pro-card-desc">Instant LAN discovery without re-scanning QR codes, Action Button support, and Ctrl + Alt + P wake push.</div>
   </div>
-  <a class="pro-cta" href="https://makotolab.tw/projects/remote-input-bridge/" target="_blank" rel="noreferrer">Explore iOS App &amp; Pro ↗</a>
+  <a class="pro-cta" href="https://apps.apple.com/app/remoteinput/id6843201241" target="_blank" rel="noreferrer">Download Free on App Store (7-Day Pro Trial) ↗</a>
 `;
+
+const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+if (isIOS) {
+  const host = location.hostname;
+  const port = location.port || "19845";
+  const pairHref = `remoteinput://pair?host=${encodeURIComponent(host)}&port=${encodeURIComponent(port)}&token=${encodeURIComponent(token)}`;
+  const metaBanner = document.querySelector('meta[name="apple-itunes-app"]');
+  if (metaBanner) metaBanner.setAttribute("content", `app-id=6843201241, app-argument=${pairHref}`);
+  const openBtn = document.getElementById("iosOpenApp");
+  openBtn.href = pairHref;
+  if (!isZh) {
+    document.getElementById("iosBannerSub").textContent = "Get the native app for file drop, screenshots, trackpad, gamepad & Live Activity.";
+    openBtn.textContent = "Open & Pair in App";
+    document.getElementById("iosStoreLink").textContent = "App Store ↗";
+  }
+  const banner = document.getElementById("iosBanner");
+  banner.classList.add("show");
+  document.getElementById("iosBannerClose").onclick = () => banner.classList.remove("show");
+}
 
 let ws, sessionId = "", suppressInput = false;
 

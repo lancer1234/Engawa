@@ -251,13 +251,30 @@ namespace RemoteInputBridge {
       Controls.Add(qrPad);
 
       var lblQrHint = new Label {
-        Text = L("iPhone App 掃描配對", "Scan with iPhone App"),
-        Bounds = new Rectangle(414, 260, 180, 24),
+        Text = L("手機相機或 App 掃描連線", "Scan with Camera or App"),
+        Bounds = new Rectangle(414, 258, 180, 18),
         TextAlign = ContentAlignment.TopCenter,
         ForeColor = Color.FromArgb(150, 154, 170),
-        Font = new Font(uiFontName, 8.6f)
+        Font = new Font(uiFontName, 8.4f)
       };
       Controls.Add(lblQrHint);
+
+      var lnkAppStore = new LinkLabel {
+        Text = L("App Store 下載 iOS 版 ↗", "Download iOS App ↗"),
+        Bounds = new Rectangle(414, 278, 180, 20),
+        TextAlign = ContentAlignment.TopCenter,
+        LinkColor = Color.FromArgb(100, 175, 255),
+        ActiveLinkColor = Color.FromArgb(160, 210, 255),
+        VisitedLinkColor = Color.FromArgb(100, 175, 255),
+        LinkBehavior = LinkBehavior.HoverUnderline,
+        Font = new Font(uiFontName, 8.4f, FontStyle.Bold)
+      };
+      lnkAppStore.LinkClicked += delegate {
+        try {
+          Process.Start(new ProcessStartInfo("https://apps.apple.com/app/remoteinput/id6843201241") { UseShellExecute = true });
+        } catch { }
+      };
+      Controls.Add(lnkAppStore);
 
       advPanel = new Panel { Bounds = new Rectangle(28, 308, 566, 158), Visible = false, BackColor = Color.Transparent };
       lblApns.SetBounds(0, 0, 566, 20);
@@ -875,10 +892,10 @@ namespace RemoteInputBridge {
 
     void UpdateConnectionUi() {
       string lanIp = GetLocalIPv4();
-      txtUrl.Text = string.Format("http://{0}:{1}/?token={2}", lanIp, Port, pairingToken);
-      string pairUri = string.Format("remoteinput://pair?host={0}&port={1}&token={2}", lanIp, Port, pairingToken);
+      string localUrl = string.Format("http://{0}:{1}/?token={2}", lanIp, Port, pairingToken);
+      txtUrl.Text = localUrl;
       var old = picQr.Image;
-      picQr.Image = QrEncoder.RenderBitmap(pairUri, 6, 4);
+      picQr.Image = QrEncoder.RenderBitmap(localUrl, 6, 4);
       if (old != null) old.Dispose();
       EnsureUiaWired();
     }
