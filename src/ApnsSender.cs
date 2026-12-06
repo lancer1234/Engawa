@@ -160,6 +160,30 @@ namespace RemoteInputBridge {
       return PostApns(cfg, cfg.DeviceToken, "alert", cfg.BundleId, payload, out output);
     }
 
+    public bool SendShareAlert(ApnsConfig cfg, string title, string body, string shareId, out string output) {
+      output = "";
+      if (!cfg.IsReady || string.IsNullOrWhiteSpace(cfg.DeviceToken)) {
+        output = "APNs 尚未設定完成（需 Relay 或 .p8 金鑰與 Device Token）";
+        return false;
+      }
+      if (cfg.IsRelayMode) {
+        string relayJson = string.Format(
+          "{{\"deviceToken\":\"{0}\",\"title\":\"{1}\",\"body\":\"{2}\",\"sessionId\":\"{3}\",\"mode\":\"share\",\"kind\":\"share\",\"sandbox\":{4}}}",
+          WsServer.EscapeJson(cfg.DeviceToken),
+          WsServer.EscapeJson(title),
+          WsServer.EscapeJson(body),
+          WsServer.EscapeJson(shareId),
+          cfg.UseSandbox ? "true" : "false"
+        );
+        return PostRelay(cfg, "/push/alert", relayJson, out output);
+      }
+      string payload = string.Format(
+        "{{\"aps\":{{\"alert\":{{\"title\":\"{0}\",\"body\":\"{1}\"}},\"sound\":\"default\",\"interruption-level\":\"time-sensitive\"}},\"kind\":\"share\",\"shareId\":\"{2}\"}}",
+        WsServer.EscapeJson(title), WsServer.EscapeJson(body), WsServer.EscapeJson(shareId)
+      );
+      return PostApns(cfg, cfg.DeviceToken, "alert", cfg.BundleId, payload, out output);
+    }
+
     public bool SendLiveActivityUpdate(ApnsConfig cfg, string appName, string fieldName, out string output) {
       output = "";
       if (!cfg.IsReady || string.IsNullOrWhiteSpace(cfg.ActivityToken)) {

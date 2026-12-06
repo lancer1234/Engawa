@@ -4,7 +4,7 @@
 
 由 [MAKOTO LAB](https://makotolab.tw/) 開發的輕量 Windows 跨裝置輸入橋接工具。讓您在電腦上點擊任意輸入框時，能直接用手機鍵盤、滑動輸入或語音聽寫即時打字回傳電腦，並隨時將電腦複製的文字一鍵同步到手機上。
 
-**[下載 Windows 安裝檔 (v1.4.8)](https://github.com/lancer1234/RemoteInputBridge/releases/tag/v1.4.8)** · [所有版本 Releases](https://github.com/lancer1234/RemoteInputBridge/releases) · [官方介紹頁](https://makotolab.tw/projects/remote-input-bridge/) · [隱私權聲明](https://makotolab.tw/privacy/)
+**[下載 Windows 安裝檔 (v1.4.9)](https://github.com/lancer1234/RemoteInputBridge/releases/tag/v1.4.9)** · [所有版本 Releases](https://github.com/lancer1234/RemoteInputBridge/releases) · [官方介紹頁](https://makotolab.tw/projects/remote-input-bridge/) · [隱私權聲明](https://makotolab.tw/privacy/)
 
 ---
 
@@ -20,10 +20,11 @@
 > *iOS 版 App 準備於 App Store 上架中（支援 iPhone / iPad / iPhone Duo）。*
 
 免費下載即可使用區網自動探索、即時打字與基礎剪貼簿；單次買斷 Pro 可額外解鎖：
-- **動態島（Live Activity）& 背景喚醒推播**：鎖定畫面與動態島即時顯示電腦輸入框，按 **`Ctrl + Alt + P`** 一鍵喚醒手機進入編輯。
+- **區網多檔快傳 & 無損截圖同步**：Windows 右鍵選單「傳送到手機」或點擊系統列開啟拖曳框，一次拖曳多檔與網頁連結傳給手機（大檔串流不限大小）；電腦複製的圖片以無損原圖同步並一鍵存入相簿。
+- **動態島（Live Activity）& 背景喚醒推播**：鎖定畫面與動態島即時顯示電腦輸入框與傳檔狀態，按 **`Ctrl + Alt + P`** 或傳檔時自動推播喚醒手機。
 - **多媒體遙控器**：即時顯示電腦播放封面、進度條拖曳、上下首與系統音量控制。
-- **Xbox 360 / PS4 虛擬手把 & 無線觸控板**：支援雙類比搖桿震動回饋、Steam 辨識，以及單指移動／點擊、雙指右鍵與捲動的 Trackpad。
-- **區網自動探索 & 控制中心快捷鍵**：Bonjour 自動抓電腦與 DHCP IP 變更自動修復，支援 iPhone 動作按鈕與控制中心一鍵開啟。
+- **Xbox 360 / PS4 虛擬手把、無線觸控板 & 簡報遙控**：支援雙類比搖桿震動回饋、Steam 辨識、單雙指觸控手勢與簡報翻頁。
+- **20 筆剪貼簿歷史 & 控制中心快捷鍵**：完整保留最近 20 筆文字與 12 張截圖，支援 Bonjour 自動配對與 iPhone 動作按鈕快速啟動。
 
 ---
 

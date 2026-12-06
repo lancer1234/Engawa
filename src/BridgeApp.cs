@@ -22,6 +22,7 @@ namespace RemoteInputBridge {
     [StructLayout(LayoutKind.Explicit)] struct InputUnion { [FieldOffset(0)] public KeyboardInput keyboard; [FieldOffset(0)] public MouseInput mouse; }
     [StructLayout(LayoutKind.Sequential)] struct Input { public uint type; public InputUnion data; }
     [DllImport("user32.dll")] static extern uint SendInput(uint count, Input[] inputs, int size);
+    [DllImport("user32.dll")] static extern bool LockWorkStation();
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
     [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr hwnd, int id, uint modifiers, uint key);
     [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hwnd, int id);
@@ -30,7 +31,7 @@ namespace RemoteInputBridge {
     [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
 
     const int Port = 19845;
-    const string AppVersion = "1.4.8";
+    const string AppVersion = "1.4.9";
     const int PushHotkeyId = 0x5249;
     const int WM_CLIPBOARDUPDATE = 0x031D;
     const int MaxClipboardItems = 20;
@@ -47,16 +48,35 @@ namespace RemoteInputBridge {
     readonly ApnsSender apns = new ApnsSender();
     readonly ApnsConfig apnsCfg = new ApnsConfig();
     readonly NotifyIcon tray = new NotifyIcon();
+    DropZoneForm dropZone;
     readonly Label lblClients = new Label();
     readonly Label lblFocus = new Label();
     readonly Label lblApns = new Label();
     readonly TextBox txtUrl = new TextBox();
     readonly TextBox txtLog = new TextBox();
     readonly PictureBox picQr = new PictureBox();
+    Panel advPanel;
+    bool advExpanded;
     readonly List<string> clipboardItems = new List<string>();
     readonly System.Windows.Forms.Timer suppressClearTimer = new System.Windows.Forms.Timer();
     readonly System.Windows.Forms.Timer clipPollTimer = new System.Windows.Forms.Timer();
+    string lastClipboardImageDataUrl = "";
+    string lastClipboardImageUrl = "";
+    int lastClipboardImageW, lastClipboardImageH;
     uint lastClipboardSeq;
+    sealed class PendingShareItem {
+      public WsServer.SharedFileEntry FileEntry;
+      public string Url;
+      public string Title;
+      public DateTime CreatedUtc;
+    }
+    readonly List<PendingShareItem> pendingShares = new List<PendingShareItem>();
+    readonly object pendingSharesLock = new object();
+    System.Threading.Timer sharePushDebounceTimer;
+    int pendingPushBatchCount;
+    string pendingPushFirstLabel = "";
+    string pendingPushFirstId = "";
+    readonly string initialSendTarget;
     uint pendingEmptySeq;
     readonly object liveActivityLock = new object();
     System.Threading.Timer liveActivityDebounceTimer;
@@ -71,18 +91,38 @@ namespace RemoteInputBridge {
       get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "bridge_state.json"); }
     }
 
-    public BridgeApp() {
+    public BridgeApp() : this(null) { }
+
+    public BridgeApp(string initialSendTarget) {
+      this.initialSendTarget = initialSendTarget;
       LoadState();
 
       string uiFontName = IsZh ? "Microsoft JhengHei UI" : "Segoe UI";
-      Text = L("RemoteInputBridge · Windows 端", "RemoteInputBridge · Windows");
-      ClientSize = new Size(680, 424);
-      FormBorderStyle = FormBorderStyle.FixedDialog;
+      Text = L("RemoteInputBridge · 手機無線輸入與傳檔", "RemoteInputBridge · Wireless Input & Share");
+      ClientSize = new Size(620, 316);
+      FormBorderStyle = FormBorderStyle.FixedSingle;
       MaximizeBox = false;
       StartPosition = FormStartPosition.CenterScreen;
-      BackColor = Color.FromArgb(26, 26, 30);
-      ForeColor = Color.FromArgb(240, 240, 246);
+      BackColor = Color.FromArgb(20, 21, 26);
+      ForeColor = Color.FromArgb(242, 242, 247);
       Font = new Font(uiFontName, 9.5f);
+      AllowDrop = true;
+      DragEnter += delegate(object s, DragEventArgs e) {
+        if (e.Data.GetDataPresent(DataFormats.FileDrop) || e.Data.GetDataPresent(DataFormats.UnicodeText)) {
+          e.Effect = DragDropEffects.Copy;
+        }
+      };
+      DragDrop += delegate(object s, DragEventArgs e) {
+        if (e.Data.GetDataPresent(DataFormats.FileDrop)) {
+          var files = e.Data.GetData(DataFormats.FileDrop) as string[];
+          if (files != null) {
+            foreach (var f in files) ShareTargetToPhone(f);
+          }
+        } else if (e.Data.GetDataPresent(DataFormats.UnicodeText)) {
+          var txt = e.Data.GetData(DataFormats.UnicodeText) as string;
+          if (!string.IsNullOrWhiteSpace(txt)) ShareTargetToPhone(txt);
+        }
+      };
 
       suppressClearTimer.Interval = 180;
       suppressClearTimer.Tick += delegate {
@@ -105,84 +145,76 @@ namespace RemoteInputBridge {
 
       Controls.Add(new Label {
         Text = "RemoteInputBridge",
-        Font = new Font(uiFontName, 15f, FontStyle.Bold),
-        Location = new Point(22, 16), AutoSize = true
+        Font = new Font(uiFontName, 16f, FontStyle.Bold),
+        Location = new Point(26, 20), AutoSize = true
       });
       Controls.Add(new Label {
-        Text = L("Windows UIA 焦點同步 + 區網 WebSocket + Apple APNs 推播閘道", "Windows Focus Sync + Local WebSocket + Apple APNs Push Gateway"),
+        Text = L("用手機打字、同步剪貼簿與互傳檔案，全部只在你的 Wi-Fi 內進行", "Type from phone, sync clipboard & share files over local Wi-Fi"),
         Font = new Font(uiFontName, 8.8f),
-        ForeColor = Color.FromArgb(164, 164, 178),
-        Location = new Point(24, 46), AutoSize = true
+        ForeColor = Color.FromArgb(148, 152, 168),
+        Location = new Point(28, 52), AutoSize = true
       });
+
+      lblClients.SetBounds(28, 86, 356, 22);
+      lblClients.Font = new Font(uiFontName, 9.5f, FontStyle.Bold);
+      lblClients.ForeColor = Color.FromArgb(100, 216, 145);
+      lblClients.Text = L("○ 等待手機連線…", "○ Waiting for phone...");
+      Controls.Add(lblClients);
+
+      lblFocus.SetBounds(28, 112, 356, 34);
+      lblFocus.Font = new Font(uiFontName, 8.8f);
+      lblFocus.ForeColor = Color.FromArgb(182, 186, 200);
+      lblFocus.Text = L("目前聚焦：在電腦點擊任意輸入框即可同步", "Focused: Click any text box on Windows to sync");
+      Controls.Add(lblFocus);
 
       Controls.Add(new Label {
-        Text = L("配對網址（手機瀏覽器開啟或供 iOS App 貼上）：", "Pairing URL (open in mobile browser or paste into iOS app):"),
-        Location = new Point(22, 80), AutoSize = true, ForeColor = Color.FromArgb(180, 180, 195)
+        Text = L("區網連線網址（手機瀏覽器開啟即可免裝 App）", "Local URL (open in any mobile browser)"),
+        Font = new Font(uiFontName, 8.5f),
+        ForeColor = Color.FromArgb(144, 148, 164),
+        Location = new Point(28, 158), AutoSize = true
       });
-      txtUrl.SetBounds(22, 104, 344, 24);
-      txtUrl.ReadOnly = true;
-      txtUrl.BackColor = Color.FromArgb(42, 42, 50);
-      txtUrl.ForeColor = Color.FromArgb(120, 195, 255);
-      txtUrl.BorderStyle = BorderStyle.FixedSingle;
-      Controls.Add(txtUrl);
 
-      var btnCopy = MakeButton(L("複製網址", "Copy URL"), 374, 103, 88, 26, Color.FromArgb(10, 132, 255));
+      var urlBox = new Panel { Bounds = new Rectangle(28, 180, 266, 32), BackColor = Color.FromArgb(30, 32, 40) };
+      urlBox.Paint += delegate(object s, PaintEventArgs pe) {
+        pe.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        using (var path = CreateRoundedRect(new Rectangle(0, 0, urlBox.Width - 1, urlBox.Height - 1), 8))
+        using (var pen = new Pen(Color.FromArgb(52, 55, 68), 1f)) {
+          pe.Graphics.DrawPath(pen, path);
+        }
+      };
+      txtUrl.SetBounds(10, 7, 246, 20);
+      txtUrl.ReadOnly = true;
+      txtUrl.BackColor = Color.FromArgb(30, 32, 40);
+      txtUrl.ForeColor = Color.FromArgb(125, 195, 255);
+      txtUrl.BorderStyle = BorderStyle.None;
+      urlBox.Controls.Add(txtUrl);
+      Controls.Add(urlBox);
+
+      var btnCopy = MakeButton(L("複製網址", "Copy URL"), 302, 180, 82, 32, Color.FromArgb(10, 132, 255));
       btnCopy.Click += delegate {
         Clipboard.SetText(txtUrl.Text);
         Log(L("已複製連線網址至剪貼簿。", "Copied pairing URL to clipboard."));
       };
       Controls.Add(btnCopy);
 
-      lblClients.SetBounds(22, 140, 440, 20);
-      lblClients.ForeColor = Color.FromArgb(140, 210, 160);
-      lblClients.Text = L("已連線裝置數：0（等待手機連線…）", "Connected devices: 0 (waiting for phone...)");
-      Controls.Add(lblClients);
+      Controls.Add(new Label {
+        Text = L("拖曳檔案或網址到此視窗（或點右下角圖示）即可傳給手機", "Drag files or URLs here (or click the tray icon) to send to phone"),
+        Font = new Font(uiFontName, 8.2f),
+        ForeColor = Color.FromArgb(126, 130, 146),
+        Location = new Point(28, 222), AutoSize = true
+      });
 
-      lblFocus.SetBounds(22, 164, 440, 20);
-      lblFocus.ForeColor = Color.FromArgb(200, 200, 215);
-      lblFocus.Text = L("目前聚焦輸入框：尚無", "Focused text field: None");
-      Controls.Add(lblFocus);
-
-      lblApns.SetBounds(22, 188, 440, 20);
-      lblApns.ForeColor = Color.FromArgb(164, 164, 178);
-      Controls.Add(lblApns);
-
-      txtLog.SetBounds(22, 218, 440, 146);
-      txtLog.Multiline = true;
-      txtLog.ReadOnly = true;
-      txtLog.ScrollBars = ScrollBars.Vertical;
-      txtLog.BackColor = Color.FromArgb(18, 18, 22);
-      txtLog.ForeColor = Color.FromArgb(175, 175, 188);
-      txtLog.BorderStyle = BorderStyle.FixedSingle;
-      Controls.Add(txtLog);
-
-      picQr.SetBounds(486, 98, 172, 172);
-      picQr.SizeMode = PictureBoxSizeMode.Zoom;
-      picQr.BackColor = Color.White;
-      Controls.Add(picQr);
-
-      var lblQrHint = new Label {
-        Text = L("用 iPhone App 掃描配對\n(remoteinput://pair)", "Scan with iPhone App\n(remoteinput://pair)"),
-        Bounds = new Rectangle(482, 278, 180, 42),
-        TextAlign = ContentAlignment.TopCenter,
-        ForeColor = Color.FromArgb(170, 170, 184),
-        Font = new Font(uiFontName, 8.5f)
+      var btnSendFile = MakeButton(L("傳送檔案", "Send File"), 28, 258, 92, 34, Color.FromArgb(10, 132, 255));
+      btnSendFile.Click += delegate {
+        using (var dlg = new OpenFileDialog { Title = L("選擇要傳送到手機的檔案", "Choose files to send"), Multiselect = true }) {
+          if (dlg.ShowDialog() == DialogResult.OK) {
+            foreach (var f in dlg.FileNames) ShareTargetToPhone(f);
+          }
+        }
       };
-      Controls.Add(lblQrHint);
+      Controls.Add(btnSendFile);
 
-      var btnTestPush = MakeButton(L("測試推播", "Test Push"), 22, 376, 102, 32, Color.FromArgb(52, 52, 62));
-      btnTestPush.Click += delegate { SendTestPush(); };
-      Controls.Add(btnTestPush);
-
-      var btnReloadApns = MakeButton(L("重載 APNs", "Reload APNs"), 132, 376, 102, 32, Color.FromArgb(52, 52, 62));
-      btnReloadApns.Click += delegate { ReloadApns(true); };
-      Controls.Add(btnReloadApns);
-
-      var btnResetToken = MakeButton(L("重設配對碼", "Reset Token"), 242, 376, 106, 32, Color.FromArgb(52, 52, 62));
-      btnResetToken.Click += delegate { ResetPairingToken(); };
-      Controls.Add(btnResetToken);
-
-      var btnRefreshIp = MakeButton(L("刷新 IP", "Refresh IP"), 356, 376, 106, 32, Color.FromArgb(52, 52, 62));
+      var btnRefreshIp = MakeButton(L("刷新 IP", "Refresh IP"), 128, 258, 80, 34, Color.FromArgb(36, 38, 48), Color.FromArgb(56, 59, 74));
       btnRefreshIp.Click += delegate {
         UpdateConnectionUi();
         if (discovery != null) discovery.SendMdnsAnnouncement(120);
@@ -190,22 +222,82 @@ namespace RemoteInputBridge {
       };
       Controls.Add(btnRefreshIp);
 
-      var btnCheckUpdate = MakeButton(L("檢查更新", "Check Updates"), 486, 376, 172, 32, Color.FromArgb(52, 52, 62));
+      var btnCheckUpdate = MakeButton(L("檢查更新", "Updates"), 216, 258, 84, 34, Color.FromArgb(36, 38, 48), Color.FromArgb(56, 59, 74));
       btnCheckUpdate.Click += delegate { CheckForUpdates(true); };
       Controls.Add(btnCheckUpdate);
 
+      var btnAdvanced = MakeButton(L("進階 ▾", "More ▾"), 308, 258, 76, 34, Color.FromArgb(30, 32, 40), Color.FromArgb(52, 55, 68));
+      btnAdvanced.Click += delegate {
+        advExpanded = !advExpanded;
+        advPanel.Visible = advExpanded;
+        btnAdvanced.Text = advExpanded ? L("收合 ▴", "Less ▴") : L("進階 ▾", "More ▾");
+        ClientSize = new Size(620, advExpanded ? 480 : 316);
+      };
+      Controls.Add(btnAdvanced);
+
+      var qrPad = new Panel { Bounds = new Rectangle(414, 72, 180, 180), BackColor = Color.White };
+      picQr.SetBounds(8, 8, 164, 164);
+      picQr.SizeMode = PictureBoxSizeMode.Zoom;
+      picQr.BackColor = Color.White;
+      qrPad.Controls.Add(picQr);
+      Controls.Add(qrPad);
+
+      var lblQrHint = new Label {
+        Text = L("iPhone App 掃描配對", "Scan with iPhone App"),
+        Bounds = new Rectangle(414, 260, 180, 24),
+        TextAlign = ContentAlignment.TopCenter,
+        ForeColor = Color.FromArgb(150, 154, 170),
+        Font = new Font(uiFontName, 8.6f)
+      };
+      Controls.Add(lblQrHint);
+
+      advPanel = new Panel { Bounds = new Rectangle(28, 308, 566, 158), Visible = false, BackColor = Color.Transparent };
+      lblApns.SetBounds(0, 0, 566, 20);
+      lblApns.ForeColor = Color.FromArgb(156, 156, 172);
+      advPanel.Controls.Add(lblApns);
+
+      txtLog.SetBounds(0, 24, 566, 92);
+      txtLog.Multiline = true;
+      txtLog.ReadOnly = true;
+      txtLog.ScrollBars = ScrollBars.Vertical;
+      txtLog.BackColor = Color.FromArgb(16, 17, 22);
+      txtLog.ForeColor = Color.FromArgb(165, 168, 182);
+      txtLog.BorderStyle = BorderStyle.FixedSingle;
+      advPanel.Controls.Add(txtLog);
+
+      var btnTestPush = MakeButton(L("測試推播", "Test Push"), 0, 124, 108, 30, Color.FromArgb(36, 38, 48), Color.FromArgb(56, 59, 74));
+      btnTestPush.Click += delegate { SendTestPush(); };
+      advPanel.Controls.Add(btnTestPush);
+
+      var btnReloadApns = MakeButton(L("重載 APNs", "Reload APNs"), 116, 124, 108, 30, Color.FromArgb(36, 38, 48), Color.FromArgb(56, 59, 74));
+      btnReloadApns.Click += delegate { ReloadApns(true); };
+      advPanel.Controls.Add(btnReloadApns);
+
+      var btnResetToken = MakeButton(L("重設配對碼", "Reset Token"), 232, 124, 112, 30, Color.FromArgb(36, 38, 48), Color.FromArgb(56, 59, 74));
+      btnResetToken.Click += delegate { ResetPairingToken(); };
+      advPanel.Controls.Add(btnResetToken);
+      Controls.Add(advPanel);
+
+      Icon appIcon = null;
+      try { appIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+      if (appIcon != null) Icon = appIcon;
+
       tray.Text = "RemoteInputBridge";
-      tray.Icon = SystemIcons.Application;
+      tray.Icon = appIcon ?? SystemIcons.Application;
       tray.Visible = true;
       tray.MouseClick += delegate(object s, MouseEventArgs e) {
         if (e.Button == MouseButtons.Left) {
-          if (Visible) Hide();
-          else { Show(); WindowState = FormWindowState.Normal; Activate(); }
+          ToggleDropZone();
         }
       };
       tray.DoubleClick += delegate { Show(); WindowState = FormWindowState.Normal; Activate(); };
       var menu = new ContextMenuStrip();
       menu.Items.Add(L("顯示視窗", "Show Window"), null, delegate { Show(); WindowState = FormWindowState.Normal; Activate(); });
+      menu.Items.Add(L("傳送檔案到手機…", "Send File to Phone..."), null, delegate {
+        using (var dlg = new OpenFileDialog { Title = L("選擇要傳送到手機的檔案", "Choose a file to send to your phone") }) {
+          if (dlg.ShowDialog() == DialogResult.OK) ShareTargetToPhone(dlg.FileName);
+        }
+      });
       menu.Items.Add(L("測試 APNs 推播", "Send Test Push"), null, delegate { SendTestPush(); });
       menu.Items.Add(L("清空剪貼簿紀錄", "Clear Clipboard History"), null, delegate {
         lock (clipboardItems) clipboardItems.Clear();
@@ -242,12 +334,71 @@ namespace RemoteInputBridge {
       Log(L("提示：按 Ctrl + Alt + P 可手動對已註冊 iPhone 發送喚醒推播。",
             "Tip: Press Ctrl + Alt + P to send a wake notification to your paired iPhone."));
       CheckFirewall();
+      if (!string.IsNullOrEmpty(this.initialSendTarget)) {
+        ShareTargetToPhone(this.initialSendTarget);
+      }
     }
 
-    static Button MakeButton(string text, int x, int y, int w, int h, Color bg) {
-      var b = new Button { Text = text, Bounds = new Rectangle(x, y, w, h), FlatStyle = FlatStyle.Flat, BackColor = bg, ForeColor = Color.White, Cursor = Cursors.Hand };
-      b.FlatAppearance.BorderSize = 0;
-      return b;
+    sealed class PillButton : Control {
+      readonly Color baseBg;
+      readonly Color borderCol;
+      readonly int radius;
+      bool hovered;
+      bool pressed;
+
+      public PillButton(string text, int x, int y, int w, int h, Color bg, Color border, int radius = 9) {
+        Text = text;
+        Bounds = new Rectangle(x, y, w, h);
+        baseBg = bg;
+        borderCol = border;
+        this.radius = radius;
+        ForeColor = Color.White;
+        Cursor = Cursors.Hand;
+        DoubleBuffered = true;
+        SetStyle(ControlStyles.SupportsTransparentBackColor | ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint, true);
+        BackColor = Color.Transparent;
+      }
+
+      protected override void OnTextChanged(EventArgs e) { base.OnTextChanged(e); Invalidate(); }
+      protected override void OnMouseEnter(EventArgs e) { hovered = true; Invalidate(); base.OnMouseEnter(e); }
+      protected override void OnMouseLeave(EventArgs e) { hovered = false; pressed = false; Invalidate(); base.OnMouseLeave(e); }
+      protected override void OnMouseDown(MouseEventArgs e) { if (e.Button == MouseButtons.Left) { pressed = true; Invalidate(); } base.OnMouseDown(e); }
+      protected override void OnMouseUp(MouseEventArgs e) { pressed = false; Invalidate(); base.OnMouseUp(e); }
+
+      protected override void OnPaint(PaintEventArgs e) {
+        e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        e.Graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+        Color fill = baseBg;
+        if (pressed) fill = ControlPaint.Dark(baseBg, 0.08f);
+        else if (hovered) fill = ControlPaint.Light(baseBg, 0.08f);
+
+        using (var path = CreateRoundedRect(new Rectangle(0, 0, Width - 1, Height - 1), radius))
+        using (var brush = new SolidBrush(fill)) {
+          e.Graphics.FillPath(brush, path);
+          if (borderCol != Color.Empty) {
+            using (var pen = new Pen(borderCol, 1f)) e.Graphics.DrawPath(pen, path);
+          }
+        }
+        TextRenderer.DrawText(
+          e.Graphics, Text, Font, new Rectangle(0, 0, Width, Height),
+          ForeColor, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine
+        );
+      }
+    }
+
+    static System.Drawing.Drawing2D.GraphicsPath CreateRoundedRect(Rectangle bounds, int radius) {
+      int d = radius * 2;
+      var path = new System.Drawing.Drawing2D.GraphicsPath();
+      path.AddArc(bounds.X, bounds.Y, d, d, 180, 90);
+      path.AddArc(bounds.Right - d, bounds.Y, d, d, 270, 90);
+      path.AddArc(bounds.Right - d, bounds.Bottom - d, d, d, 0, 90);
+      path.AddArc(bounds.X, bounds.Bottom - d, d, d, 90, 90);
+      path.CloseFigure();
+      return path;
+    }
+
+    static PillButton MakeButton(string text, int x, int y, int w, int h, Color bg, Color border = default(Color)) {
+      return new PillButton(text, x, y, w, h, bg, border, 9);
     }
 
     void StartServer() {
@@ -276,6 +427,24 @@ namespace RemoteInputBridge {
           List<string> clipSnap;
           lock (clipboardItems) clipSnap = new List<string>(clipboardItems);
           ws.BroadcastClipboard(clipSnap);
+          if (!string.IsNullOrEmpty(lastClipboardImageDataUrl)) {
+            ws.BroadcastClipboardImage(lastClipboardImageDataUrl, lastClipboardImageW, lastClipboardImageH, lastClipboardImageUrl);
+          }
+          List<PendingShareItem> toDeliver = null;
+          lock (pendingSharesLock) {
+            if (pendingShares.Count > 0) {
+              toDeliver = new List<PendingShareItem>(pendingShares);
+              pendingShares.Clear();
+            }
+          }
+          if (toDeliver != null) {
+            DateTime nowUtc = DateTime.UtcNow;
+            foreach (var item in toDeliver) {
+              if ((nowUtc - item.CreatedUtc).TotalMinutes >= 10) continue;
+              if (item.FileEntry != null) ws.BroadcastShareFile(item.FileEntry, GetLocalIPv4(), Port);
+              else if (!string.IsNullOrEmpty(item.Url)) ws.BroadcastShareUrl(item.Url, item.Title);
+            }
+          }
           ws.BroadcastMedia(media.GetSnapshot());
         }
         SafeUI(() => {
@@ -294,12 +463,7 @@ namespace RemoteInputBridge {
       };
 
       ws.KeyActionReceived += key => {
-        if (key == "enter") {
-          var inputs = new Input[2];
-          inputs[0].type = 1; inputs[0].data.keyboard.key = 0x0D;
-          inputs[1].type = 1; inputs[1].data.keyboard.key = 0x0D; inputs[1].data.keyboard.flags = 2;
-          SendInput(2, inputs, Marshal.SizeOf(typeof(Input)));
-        }
+        HandleKeyAction(key);
       };
 
       ws.MediaActionReceived += (action, pos) => {
@@ -317,6 +481,132 @@ namespace RemoteInputBridge {
       ws.MouseActionReceived += (action, dx, dy) => {
         HandleMouseAction(action, dx, dy);
       };
+
+      ws.LocalShareRequested += target => {
+        SafeUI(() => ShareTargetToPhone(target));
+      };
+    }
+
+    void QueuePendingOrSend(WsServer.SharedFileEntry fileEntry, string url, string title, string pushSummary, string shareId) {
+      if (ws.ClientCount > 0) {
+        if (fileEntry != null) ws.BroadcastShareFile(fileEntry, GetLocalIPv4(), Port);
+        else if (!string.IsNullOrEmpty(url)) ws.BroadcastShareUrl(url, title);
+        return;
+      }
+      lock (pendingSharesLock) {
+        pendingShares.Add(new PendingShareItem {
+          FileEntry = fileEntry,
+          Url = url ?? "",
+          Title = title ?? "",
+          CreatedUtc = DateTime.UtcNow
+        });
+        if (pendingShares.Count > 50) pendingShares.RemoveAt(0);
+      }
+      if (apnsCfg.IsReady && !string.IsNullOrEmpty(apnsCfg.DeviceToken)) {
+        lock (pendingSharesLock) {
+          if (pendingPushBatchCount == 0) {
+            pendingPushFirstLabel = pushSummary ?? "";
+            pendingPushFirstId = shareId ?? "";
+          }
+          pendingPushBatchCount++;
+          if (sharePushDebounceTimer == null) {
+            sharePushDebounceTimer = new System.Threading.Timer(_ => FlushSharePush(), null, 350, Timeout.Infinite);
+          } else {
+            sharePushDebounceTimer.Change(350, Timeout.Infinite);
+          }
+        }
+      }
+    }
+
+    void FlushSharePush() {
+      int count;
+      string firstLabel, firstId;
+      lock (pendingSharesLock) {
+        count = pendingPushBatchCount;
+        firstLabel = pendingPushFirstLabel;
+        firstId = pendingPushFirstId;
+        pendingPushBatchCount = 0;
+        pendingPushFirstLabel = "";
+        pendingPushFirstId = "";
+      }
+      if (count <= 0 || !apnsCfg.IsReady || string.IsNullOrEmpty(apnsCfg.DeviceToken)) return;
+      string pushTitle = L("電腦傳來新內容", "New item from PC");
+      string pushBody = count > 1
+        ? L(string.Format("收到 {0} 個項目（{1} 等）", count, firstLabel), string.Format("{0} items ({1}...)", count, firstLabel))
+        : firstLabel;
+      string outLog;
+      bool ok = apns.SendShareAlert(apnsCfg, pushTitle, pushBody, firstId, out outLog);
+      if (!ok) SafeUI(() => Log(L("背景傳檔推播失敗：", "Background share push failed: ") + outLog));
+    }
+
+    void ShareTargetToPhone(string target) {
+      if (string.IsNullOrWhiteSpace(target) || ws == null) return;
+      target = target.Trim();
+      if (target.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+          target.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) {
+        QueuePendingOrSend(null, target, target, target, "url");
+        Log(L("已傳送網頁至手機：" + target, "Shared URL to phone: " + target));
+        return;
+      }
+      if (!File.Exists(target)) return;
+      if (target.EndsWith(".url", StringComparison.OrdinalIgnoreCase)) {
+        try {
+          foreach (string line in File.ReadAllLines(target, Encoding.UTF8)) {
+            if (line.StartsWith("URL=", StringComparison.OrdinalIgnoreCase)) {
+              string u = line.Substring(4).Trim();
+              string title = Path.GetFileNameWithoutExtension(target);
+              QueuePendingOrSend(null, u, title, title, "url");
+              Log(L("已傳送網頁捷徑至手機：" + title, "Shared web link to phone: " + title));
+              return;
+            }
+          }
+        } catch { }
+      }
+      var entry = ws.RegisterSharedFile(target);
+      if (entry != null) {
+        QueuePendingOrSend(entry, null, null, entry.FileName, entry.Id);
+        Log(L("已傳送檔案至手機：" + entry.FileName, "Shared file to phone: " + entry.FileName));
+      }
+    }
+
+    void HandleKeyAction(string key) {
+      if (string.IsNullOrEmpty(key)) return;
+      if (key == "enter") SendSingleKey(0x0D);
+      else if (key == "esc") SendSingleKey(0x1B);
+      else if (key == "slide_prev") SendSingleKey(0x25);
+      else if (key == "slide_next") SendSingleKey(0x27);
+      else if (key == "slide_black") SendSingleKey(0x42);
+      else if (key == "undo") SendKeyCombo(0x11, 0x5A);
+      else if (key == "redo") SendKeyCombo(0x11, 0x59);
+      else if (key == "copy") SendKeyCombo(0x11, 0x43);
+      else if (key == "paste") SendKeyCombo(0x11, 0x56);
+      else if (key == "cut") SendKeyCombo(0x11, 0x58);
+      else if (key == "select_all") SendKeyCombo(0x11, 0x41);
+      else if (key == "alt_tab") SendKeyCombo(0x12, 0x09);
+      else if (key == "ctrl_tab") SendKeyCombo(0x11, 0x09);
+      else if (key == "screenshot") SendKeyCombo(0x5B, 0x10, 0x53);
+      else if (key == "lock") { try { LockWorkStation(); } catch { } }
+    }
+
+    static void SendSingleKey(ushort vk) {
+      var inputs = new Input[2];
+      inputs[0].type = 1; inputs[0].data.keyboard.key = vk;
+      inputs[1].type = 1; inputs[1].data.keyboard.key = vk; inputs[1].data.keyboard.flags = 2;
+      SendInput(2, inputs, Marshal.SizeOf(typeof(Input)));
+    }
+
+    static void SendKeyCombo(params ushort[] vks) {
+      if (vks == null || vks.Length == 0) return;
+      var inputs = new Input[vks.Length * 2];
+      for (int i = 0; i < vks.Length; i++) {
+        inputs[i].type = 1; inputs[i].data.keyboard.key = vks[i];
+      }
+      for (int i = 0; i < vks.Length; i++) {
+        int idx = vks.Length + i;
+        inputs[idx].type = 1; inputs[idx].data.keyboard.key = vks[vks.Length - 1 - i];
+        inputs[idx].data.keyboard.flags = 2;
+      }
+      SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(Input)));
     }
 
     void HandleMouseAction(string action, int dx, int dy) {
@@ -675,6 +965,49 @@ namespace RemoteInputBridge {
       uint seq = GetClipboardSequenceNumber();
       try {
         if (!Clipboard.ContainsText()) {
+          if (Clipboard.ContainsImage()) {
+            using (var img = Clipboard.GetImage()) {
+              if (img != null && img.Width > 0 && img.Height > 0) {
+                int maxDim = 1280;
+                double scale = Math.Min(1.0, (double)maxDim / Math.Max(img.Width, img.Height));
+                int nw = Math.Max(1, (int)Math.Round(img.Width * scale));
+                int nh = Math.Max(1, (int)Math.Round(img.Height * scale));
+                byte[] fullBytes;
+                using (var msFull = new MemoryStream()) {
+                  img.Save(msFull, System.Drawing.Imaging.ImageFormat.Png);
+                  fullBytes = msFull.ToArray();
+                }
+                using (var bmp = new Bitmap(nw, nh))
+                using (var g = Graphics.FromImage(bmp))
+                using (var ms = new MemoryStream()) {
+                  g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                  g.DrawImage(img, 0, 0, nw, nh);
+                  bmp.Save(ms, System.Drawing.Imaging.ImageFormat.Jpeg);
+                  string dataUrl = "data:image/jpeg;base64," + Convert.ToBase64String(ms.ToArray());
+                  lastClipboardSeq = seq;
+                  pendingEmptySeq = 0;
+                  if (dataUrl != lastClipboardImageDataUrl) {
+                    lastClipboardImageDataUrl = dataUrl;
+                    lastClipboardImageW = img.Width;
+                    lastClipboardImageH = img.Height;
+                    string fullUrl = "";
+                    if (ws != null) {
+                      string imgId = ws.RegisterClipboardImage(fullBytes, "image/png");
+                      if (!string.IsNullOrEmpty(imgId)) {
+                        fullUrl = string.Format(
+                          "http://{0}:{1}/clipboard-image?id={2}&token={3}",
+                          GetLocalIPv4(), Port, Uri.EscapeDataString(imgId), Uri.EscapeDataString(pairingToken ?? "")
+                        );
+                      }
+                    }
+                    lastClipboardImageUrl = fullUrl;
+                    if (broadcast && ws != null) ws.BroadcastClipboardImage(dataUrl, img.Width, img.Height, fullUrl);
+                  }
+                  return;
+                }
+              }
+            }
+          }
           // Give delayed-render / two-step copy apps one poll cycle before marking non-text seq handled.
           if (pendingEmptySeq == seq) {
             lastClipboardSeq = seq;
@@ -787,6 +1120,7 @@ namespace RemoteInputBridge {
         clipPollTimer.Dispose();
         if (liveActivityDebounceTimer != null) liveActivityDebounceTimer.Dispose();
         if (discovery != null) discovery.Dispose();
+        if (dropZone != null) dropZone.Dispose();
         media.Dispose();
         gamepad.Dispose();
         tray.Dispose();
@@ -796,14 +1130,258 @@ namespace RemoteInputBridge {
       base.Dispose(disposing);
     }
 
+    void ToggleDropZone() {
+      if (dropZone == null || dropZone.IsDisposed) {
+        dropZone = new DropZoneForm(
+          IsZh,
+          target => ShareTargetToPhone(target),
+          () => { Show(); WindowState = FormWindowState.Normal; Activate(); }
+        );
+      }
+      if (dropZone.Visible) {
+        dropZone.Hide();
+      } else {
+        var area = Screen.PrimaryScreen.WorkingArea;
+        dropZone.Location = new Point(area.Right - dropZone.Width - 16, area.Bottom - dropZone.Height - 16);
+        dropZone.Show();
+        dropZone.Activate();
+      }
+    }
+
+    sealed class DropZoneForm : Form {
+      [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+      static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+      readonly Panel dropBox = new Panel();
+      readonly bool isZh;
+      bool dragActive;
+      bool sentOk;
+      string sentLabel = "";
+      Point dragStart;
+      bool draggingWin;
+
+      public DropZoneForm(bool isZh, Action<string> onDropTarget, Action onOpenMain) {
+        this.isZh = isZh;
+        FormBorderStyle = FormBorderStyle.None;
+        ShowInTaskbar = false;
+        TopMost = true;
+        DoubleBuffered = true;
+        StartPosition = FormStartPosition.Manual;
+        ClientSize = new Size(328, 248);
+        BackColor = Color.FromArgb(20, 22, 28);
+        ForeColor = Color.FromArgb(242, 244, 248);
+        Font = new Font(isZh ? "Microsoft JhengHei UI" : "Segoe UI", 9f);
+
+        Load += delegate {
+          try {
+            int pref = 2; // DWMWCP_ROUND on Windows 11
+            DwmSetWindowAttribute(Handle, 33, ref pref, sizeof(int));
+          } catch { }
+        };
+
+        MouseDown += delegate(object s, MouseEventArgs e) {
+          if (e.Button == MouseButtons.Left) { draggingWin = true; dragStart = e.Location; }
+        };
+        MouseMove += delegate(object s, MouseEventArgs e) {
+          if (draggingWin) Location = new Point(Left + e.X - dragStart.X, Top + e.Y - dragStart.Y);
+        };
+        MouseUp += delegate { draggingWin = false; };
+
+        var lblTitle = new Label {
+          Text = isZh ? "傳送到手機" : "Send to Phone",
+          Font = new Font(Font.FontFamily, 10f, FontStyle.Bold),
+          ForeColor = Color.FromArgb(236, 238, 245),
+          Location = new Point(32, 14),
+          AutoSize = true
+        };
+        Controls.Add(lblTitle);
+
+        var btnClose = new PillButton("✕", 290, 10, 26, 26, Color.FromArgb(30, 33, 42), Color.Empty, 13);
+        btnClose.ForeColor = Color.FromArgb(156, 162, 178);
+        btnClose.Font = new Font(Font.FontFamily, 8.5f);
+        btnClose.Click += delegate { Hide(); };
+        Controls.Add(btnClose);
+
+        var resetTimer = new System.Windows.Forms.Timer { Interval = 2600 };
+        resetTimer.Tick += delegate {
+          resetTimer.Stop();
+          sentOk = false;
+          sentLabel = "";
+          dropBox.Invalidate();
+        };
+
+        dropBox.Bounds = new Rectangle(16, 48, 296, 138);
+        dropBox.BackColor = Color.FromArgb(20, 22, 28);
+        dropBox.AllowDrop = true;
+        dropBox.Cursor = Cursors.Hand;
+        dropBox.Paint += delegate(object s, PaintEventArgs pe) {
+          var g = pe.Graphics;
+          g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+          g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+
+          Color bg = dragActive ? Color.FromArgb(22, 40, 68) : (sentOk ? Color.FromArgb(20, 42, 34) : Color.FromArgb(27, 30, 39));
+          Color border = dragActive ? Color.FromArgb(45, 145, 255) : (sentOk ? Color.FromArgb(52, 199, 120) : Color.FromArgb(54, 59, 76));
+          using (var fillPath = CreateRoundedRect(new Rectangle(1, 1, dropBox.Width - 3, dropBox.Height - 3), 14))
+          using (var brush = new SolidBrush(bg))
+          using (var pen = new Pen(border, dragActive ? 1.8f : 1.2f)) {
+            g.FillPath(brush, fillPath);
+            if (!dragActive && !sentOk) pen.DashStyle = System.Drawing.Drawing2D.DashStyle.Dash;
+            g.DrawPath(pen, fillPath);
+          }
+
+          int cx = dropBox.Width / 2;
+          int cy = 42;
+          Color badgeBg = sentOk ? Color.FromArgb(34, 88, 62) : (dragActive ? Color.FromArgb(28, 76, 140) : Color.FromArgb(34, 48, 76));
+          Color icoCol = sentOk ? Color.FromArgb(88, 224, 148) : Color.FromArgb(92, 168, 255);
+          using (var bBrush = new SolidBrush(badgeBg)) {
+            g.FillEllipse(bBrush, cx - 22, cy - 22, 44, 44);
+          }
+          using (var pen = new Pen(icoCol, 2.2f)) {
+            pen.StartCap = System.Drawing.Drawing2D.LineCap.Round;
+            pen.EndCap = System.Drawing.Drawing2D.LineCap.Round;
+            pen.LineJoin = System.Drawing.Drawing2D.LineJoin.Round;
+            if (sentOk) {
+              g.DrawLines(pen, new[] { new Point(cx - 8, cy + 1), new Point(cx - 2, cy + 7), new Point(cx + 9, cy - 6) });
+            } else {
+              g.DrawLine(pen, cx, cy + 8, cx, cy - 8);
+              g.DrawLine(pen, cx - 6, cy - 2, cx, cy - 8);
+              g.DrawLine(pen, cx + 6, cy - 2, cx, cy - 8);
+              g.DrawLine(pen, cx - 9, cy + 12, cx + 9, cy + 12);
+            }
+          }
+
+          string mainTxt = sentOk
+            ? (isZh ? "已傳送到手機" : "Sent to Phone")
+            : (dragActive ? (isZh ? "放開即可立即傳送" : "Release to send") : (isZh ? "拖曳檔案或網址到這裡" : "Drop file or URL here"));
+          string subTxt = sentOk
+            ? sentLabel
+            : (isZh ? "支援照片、影片、文件 · 點擊亦可選檔" : "Photos, videos, docs · or click to browse");
+
+          using (var fMain = new Font(Font.FontFamily, 9.8f, FontStyle.Bold))
+          using (var fSub = new Font(Font.FontFamily, 8.2f)) {
+            TextRenderer.DrawText(
+              g, mainTxt, fMain, new Rectangle(12, 74, dropBox.Width - 24, 24),
+              sentOk ? Color.FromArgb(120, 232, 168) : Color.FromArgb(238, 240, 248),
+              TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis
+            );
+            TextRenderer.DrawText(
+              g, subTxt, fSub, new Rectangle(16, 100, dropBox.Width - 32, 22),
+              Color.FromArgb(142, 148, 166),
+              TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis
+            );
+          }
+        };
+
+        Action<string[], string> markSentItems = (files, singleText) => {
+          string label;
+          if (files != null && files.Length > 1) {
+            label = isZh
+              ? string.Format("共 {0} 個檔案（{1} 等）", files.Length, Path.GetFileName(files[0]))
+              : string.Format("{0} files ({1}...)", files.Length, Path.GetFileName(files[0]));
+          } else {
+            string raw = (files != null && files.Length == 1) ? files[0] : (singleText ?? "");
+            label = File.Exists(raw) ? Path.GetFileName(raw) : raw;
+          }
+          if (label.Length > 36) label = label.Substring(0, 33) + "...";
+          sentOk = true;
+          sentLabel = label;
+          dropBox.Invalidate();
+          resetTimer.Stop();
+          resetTimer.Start();
+        };
+
+        Action pickAndSend = delegate {
+          using (var dlg = new OpenFileDialog { Title = isZh ? "選擇要傳送到手機的檔案" : "Choose files to send", Multiselect = true }) {
+            if (dlg.ShowDialog() == DialogResult.OK && dlg.FileNames.Length > 0) {
+              foreach (var f in dlg.FileNames) onDropTarget(f);
+              markSentItems(dlg.FileNames, null);
+            }
+          }
+        };
+        dropBox.Click += delegate { pickAndSend(); };
+
+        dropBox.DragEnter += delegate(object s, DragEventArgs e) {
+          if (e.Data.GetDataPresent(DataFormats.FileDrop) || e.Data.GetDataPresent(DataFormats.UnicodeText)) {
+            e.Effect = DragDropEffects.Copy;
+            dragActive = true;
+            dropBox.Invalidate();
+          }
+        };
+        dropBox.DragLeave += delegate {
+          dragActive = false;
+          dropBox.Invalidate();
+        };
+        dropBox.DragDrop += delegate(object s, DragEventArgs e) {
+          dragActive = false;
+          dropBox.Invalidate();
+          if (e.Data.GetDataPresent(DataFormats.FileDrop)) {
+            var files = e.Data.GetData(DataFormats.FileDrop) as string[];
+            var valid = new List<string>();
+            if (files != null) {
+              foreach (var f in files) {
+                if (!string.IsNullOrWhiteSpace(f) && File.Exists(f)) {
+                  onDropTarget(f);
+                  valid.Add(f);
+                }
+              }
+            }
+            if (valid.Count > 0) markSentItems(valid.ToArray(), null);
+          } else if (e.Data.GetDataPresent(DataFormats.UnicodeText)) {
+            string dropped = e.Data.GetData(DataFormats.UnicodeText) as string;
+            if (!string.IsNullOrWhiteSpace(dropped)) {
+              onDropTarget(dropped);
+              markSentItems(null, dropped);
+            }
+          }
+        };
+        Controls.Add(dropBox);
+
+        var btnBrowse = MakeButton(isZh ? "選擇檔案" : "Choose File", 16, 198, 142, 34, Color.FromArgb(10, 132, 255));
+        btnBrowse.Click += delegate { pickAndSend(); };
+        Controls.Add(btnBrowse);
+
+        var btnMain = MakeButton(isZh ? "開啟主視窗" : "Open Window", 170, 198, 142, 34, Color.FromArgb(34, 37, 46), Color.FromArgb(54, 58, 72));
+        btnMain.Click += delegate { Hide(); onOpenMain(); };
+        Controls.Add(btnMain);
+      }
+
+      protected override void OnPaint(PaintEventArgs e) {
+        base.OnPaint(e);
+        var g = e.Graphics;
+        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        using (var dotBrush = new SolidBrush(Color.FromArgb(52, 211, 120))) {
+          g.FillEllipse(dotBrush, 18, 19, 8, 8);
+        }
+        using (var pen = new Pen(Color.FromArgb(52, 56, 70), 1f)) {
+          g.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+        }
+      }
+    }
+
     [STAThread]
-    public static void Main() {
+    public static void Main(string[] args) {
+      string sendTarget = null;
+      if (args != null) {
+        for (int i = 0; i < args.Length - 1; i++) {
+          if (args[i] == "--send") { sendTarget = args[i + 1]; break; }
+        }
+      }
       bool created;
       using (var mutex = new Mutex(true, "Local\\RemoteInputBridgeWin", out created)) {
-        if (!created) return;
+        if (!created) {
+          if (!string.IsNullOrEmpty(sendTarget)) {
+            try {
+              string tok = "";
+              if (File.Exists(StatePath)) tok = ReadJsonStr(File.ReadAllText(StatePath, Encoding.UTF8), "pairingToken");
+              string u = string.Format("http://127.0.0.1:{0}/local-send?token={1}&target={2}", Port, Uri.EscapeDataString(tok), Uri.EscapeDataString(sendTarget));
+              using (var wc = new WebClient()) wc.DownloadString(u);
+            } catch { }
+          }
+          return;
+        }
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
-        Application.Run(new BridgeApp());
+        Application.Run(new BridgeApp(sendTarget));
       }
     }
   }

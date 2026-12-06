@@ -17,11 +17,25 @@ namespace RemoteInputBridge {
       public bool Alive = true;
     }
 
+    public sealed class SharedFileEntry {
+      public string Id;
+      public string FilePath;
+      public string FileName;
+      public long Size;
+    }
+
     readonly int port;
     readonly string token;
     readonly Func<string> htmlProvider;
     readonly List<ClientConn> clients = new List<ClientConn>();
     readonly object clientsLock = new object();
+    readonly Dictionary<string, SharedFileEntry> sharedFiles = new Dictionary<string, SharedFileEntry>();
+    readonly List<string> sharedFileOrder = new List<string>();
+    readonly object filesLock = new object();
+    byte[] latestClipboardImageBytes;
+    string latestClipboardImageId = "";
+    string latestClipboardImageMime = "image/png";
+    readonly object clipboardImageLock = new object();
     TcpListener listener;
     Thread acceptThread;
     volatile bool running;
@@ -33,6 +47,7 @@ namespace RemoteInputBridge {
     public event Action<string, ushort, double, double, double, double, double, double> GamepadStateReceived;
     public event Action GamepadDisconnectReceived;
     public event Action<string, int, int> MouseActionReceived;
+    public event Action<string> LocalShareRequested;
     public event Action<int> ClientCountChanged;
 
     public int ClientCount { get { lock (clientsLock) return clients.Count; } }
@@ -76,7 +91,7 @@ namespace RemoteInputBridge {
         bool isWs = header.IndexOf("Upgrade: websocket", StringComparison.OrdinalIgnoreCase) >= 0;
 
         if (!isWs) {
-          ServeHttp(stream, firstLine);
+          ServeHttp(tcp, stream, firstLine);
           tcp.Close();
           return;
         }
@@ -127,7 +142,137 @@ namespace RemoteInputBridge {
       }
     }
 
-    void ServeHttp(NetworkStream stream, string firstLine) {
+    public SharedFileEntry RegisterSharedFile(string filePath) {
+      var fi = new FileInfo(filePath);
+      if (!fi.Exists) return null;
+      string id = Guid.NewGuid().ToString("N").Substring(0, 10);
+      var entry = new SharedFileEntry {
+        Id = id,
+        FilePath = fi.FullName,
+        FileName = fi.Name,
+        Size = fi.Length
+      };
+      lock (filesLock) {
+        sharedFiles[id] = entry;
+        sharedFileOrder.Add(id);
+        while (sharedFileOrder.Count > 100) {
+          string oldest = sharedFileOrder[0];
+          sharedFileOrder.RemoveAt(0);
+          sharedFiles.Remove(oldest);
+        }
+      }
+      return entry;
+    }
+
+    public string RegisterClipboardImage(byte[] rawBytes, string mime = "image/png") {
+      if (rawBytes == null || rawBytes.Length == 0) return "";
+      string id = Guid.NewGuid().ToString("N").Substring(0, 10);
+      lock (clipboardImageLock) {
+        latestClipboardImageBytes = rawBytes;
+        latestClipboardImageId = id;
+        latestClipboardImageMime = string.IsNullOrEmpty(mime) ? "image/png" : mime;
+      }
+      return id;
+    }
+
+    void ServeHttp(TcpClient tcp, NetworkStream stream, string firstLine) {
+      if (firstLine.IndexOf("GET /local-send", StringComparison.OrdinalIgnoreCase) >= 0) {
+        var remoteEp = tcp.Client.RemoteEndPoint as IPEndPoint;
+        if (remoteEp == null || !IPAddress.IsLoopback(remoteEp.Address)) {
+          WriteSimpleResponse(stream, "403 Forbidden", "text/plain", "Forbidden");
+          return;
+        }
+        var mPath = Regex.Match(firstLine, @"GET\s+([^\s]+)");
+        string reqPath = mPath.Success ? mPath.Groups[1].Value : "/local-send";
+        string reqToken = ExtractQueryParam(reqPath, "token");
+        if (!string.IsNullOrEmpty(token) && !string.Equals(reqToken, token, StringComparison.Ordinal)) {
+          WriteSimpleResponse(stream, "403 Forbidden", "text/plain", "Forbidden");
+          return;
+        }
+        string target = ExtractQueryParam(reqPath, "target");
+        if (!string.IsNullOrEmpty(target) && LocalShareRequested != null) {
+          LocalShareRequested(target);
+        }
+        WriteSimpleResponse(stream, "200 OK", "application/json", "{\"ok\":true}");
+        return;
+      }
+
+      if (firstLine.IndexOf("GET /file", StringComparison.OrdinalIgnoreCase) >= 0) {
+        var mPath = Regex.Match(firstLine, @"GET\s+([^\s]+)");
+        string reqPath = mPath.Success ? mPath.Groups[1].Value : "/file";
+        string reqToken = ExtractQueryParam(reqPath, "token");
+        if (!string.IsNullOrEmpty(token) && !string.Equals(reqToken, token, StringComparison.Ordinal)) {
+          WriteSimpleResponse(stream, "403 Forbidden", "text/plain", "Forbidden");
+          return;
+        }
+        string id = ExtractQueryParam(reqPath, "id");
+        SharedFileEntry entry = null;
+        if (!string.IsNullOrEmpty(id)) {
+          lock (filesLock) { sharedFiles.TryGetValue(id, out entry); }
+        }
+        if (entry == null || !File.Exists(entry.FilePath)) {
+          WriteSimpleResponse(stream, "404 Not Found", "text/plain", "File not found");
+          return;
+        }
+        try {
+          using (var fs = new FileStream(entry.FilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) {
+            string encodedName = Uri.EscapeDataString(entry.FileName);
+            string hdr =
+              "HTTP/1.1 200 OK\r\n" +
+              "Content-Type: application/octet-stream\r\n" +
+              "Content-Disposition: attachment; filename*=UTF-8''" + encodedName + "\r\n" +
+              "Content-Length: " + fs.Length + "\r\n" +
+              "Connection: close\r\n\r\n";
+            byte[] hdrBytes = Encoding.ASCII.GetBytes(hdr);
+            stream.Write(hdrBytes, 0, hdrBytes.Length);
+            byte[] buf = new byte[65536];
+            int read;
+            while ((read = fs.Read(buf, 0, buf.Length)) > 0) {
+              stream.Write(buf, 0, read);
+            }
+          }
+        } catch { }
+        return;
+      }
+
+      if (firstLine.IndexOf("GET /clipboard-image", StringComparison.OrdinalIgnoreCase) >= 0) {
+        var mPath = Regex.Match(firstLine, @"GET\s+([^\s]+)");
+        string reqPath = mPath.Success ? mPath.Groups[1].Value : "/clipboard-image";
+        string reqToken = ExtractQueryParam(reqPath, "token");
+        if (!string.IsNullOrEmpty(token) && !string.Equals(reqToken, token, StringComparison.Ordinal)) {
+          WriteSimpleResponse(stream, "403 Forbidden", "text/plain", "Forbidden");
+          return;
+        }
+        string reqId = ExtractQueryParam(reqPath, "id");
+        byte[] data;
+        string mime;
+        lock (clipboardImageLock) {
+          if (latestClipboardImageBytes == null || latestClipboardImageBytes.Length == 0 ||
+              (!string.IsNullOrEmpty(reqId) && !string.Equals(reqId, latestClipboardImageId, StringComparison.Ordinal))) {
+            WriteSimpleResponse(stream, "404 Not Found", "text/plain", "Image not found");
+            return;
+          }
+          data = latestClipboardImageBytes;
+          mime = latestClipboardImageMime;
+        }
+        try {
+          string hdr =
+            "HTTP/1.1 200 OK\r\n" +
+            "Content-Type: " + mime + "\r\n" +
+            "Content-Length: " + data.Length + "\r\n" +
+            "Connection: close\r\n\r\n";
+          byte[] hdrBytes = Encoding.ASCII.GetBytes(hdr);
+          stream.Write(hdrBytes, 0, hdrBytes.Length);
+          int offset = 0;
+          while (offset < data.Length) {
+            int chunk = Math.Min(65536, data.Length - offset);
+            stream.Write(data, offset, chunk);
+            offset += chunk;
+          }
+        } catch { }
+        return;
+      }
+
       if (firstLine.IndexOf("GET /health", StringComparison.OrdinalIgnoreCase) >= 0) {
         var mPath = Regex.Match(firstLine, @"GET\s+([^\s]+)");
         string reqPath = mPath.Success ? mPath.Groups[1].Value : "/health";
@@ -156,6 +301,14 @@ namespace RemoteInputBridge {
         "Content-Length: " + body.Length + "\r\n" +
         "Connection: close\r\n\r\n";
       byte[] hb = Encoding.ASCII.GetBytes(header);
+      stream.Write(hb, 0, hb.Length);
+      stream.Write(body, 0, body.Length);
+    }
+
+    static void WriteSimpleResponse(NetworkStream stream, string status, string contentType, string text) {
+      byte[] body = Encoding.UTF8.GetBytes(text ?? "");
+      string hdr = "HTTP/1.1 " + status + "\r\nContent-Type: " + contentType + "; charset=utf-8\r\nContent-Length: " + body.Length + "\r\nConnection: close\r\n\r\n";
+      byte[] hb = Encoding.ASCII.GetBytes(hdr);
       stream.Write(hb, 0, hb.Length);
       stream.Write(body, 0, body.Length);
     }
@@ -308,6 +461,42 @@ namespace RemoteInputBridge {
       }
       sb.Append("]}");
       BroadcastText(sb.ToString());
+    }
+
+    public void BroadcastClipboardImage(string base64DataUrl, int width, int height, string fullUrl = "") {
+      if (string.IsNullOrEmpty(base64DataUrl)) return;
+      string urlPart = string.IsNullOrEmpty(fullUrl) ? "" : string.Format(",\"url\":\"{0}\"", EscapeJson(fullUrl));
+      string json = string.Format(
+        "{{\"type\":\"clipboard_image\",\"width\":{0},\"height\":{1},\"image\":\"{2}\"{3}}}",
+        width,
+        height,
+        EscapeJson(base64DataUrl),
+        urlPart
+      );
+      BroadcastText(json);
+    }
+
+    public void BroadcastShareFile(SharedFileEntry entry, string lanIp, int serverPort) {
+      if (entry == null) return;
+      string url = string.Format("http://{0}:{1}/file?id={2}&token={3}", lanIp, serverPort, Uri.EscapeDataString(entry.Id), Uri.EscapeDataString(token ?? ""));
+      string json = string.Format(
+        "{{\"type\":\"share\",\"kind\":\"file\",\"id\":\"{0}\",\"name\":\"{1}\",\"size\":{2},\"url\":\"{3}\"}}",
+        EscapeJson(entry.Id),
+        EscapeJson(entry.FileName),
+        entry.Size,
+        EscapeJson(url)
+      );
+      BroadcastText(json);
+    }
+
+    public void BroadcastShareUrl(string url, string title) {
+      if (string.IsNullOrEmpty(url)) return;
+      string json = string.Format(
+        "{{\"type\":\"share\",\"kind\":\"url\",\"title\":\"{0}\",\"url\":\"{1}\"}}",
+        EscapeJson(title ?? ""),
+        EscapeJson(url)
+      );
+      BroadcastText(json);
     }
 
     public void BroadcastMedia(MediaStateInfo m) {

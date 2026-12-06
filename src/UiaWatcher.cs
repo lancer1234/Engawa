@@ -47,6 +47,7 @@ namespace RemoteInputBridge {
     long lastRemoteApplyTicks;
     string lastPollCandidate;
     int pollCandidateCount;
+    string lastFocusedRuntimeKey = "";
     System.Threading.Timer debounceTimer;
     System.Threading.Timer pollTimer;
     bool disposed;
@@ -125,6 +126,12 @@ namespace RemoteInputBridge {
         bool isEditType = ct == ControlType.Edit || isEditableDocument;
         bool isWritableInput = isEditType || ((ct == ControlType.ComboBox || ct == ControlType.Custom) && hasWritableValue);
         if (!isWritableInput) {
+          if (ShouldPreserveFocusOnSuggestionHover(el, ct, pid)) {
+            lock (syncLock) {
+              lastFocusedRuntimeKey = GetRuntimeKey(el);
+            }
+            return;
+          }
           EmitIdle();
           return;
         }
@@ -156,6 +163,7 @@ namespace RemoteInputBridge {
           lastSentText = text;
           lastPollCandidate = null;
           pollCandidateCount = 0;
+          lastFocusedRuntimeKey = GetRuntimeKey(el);
           currentIsChromium = isChromium;
           currentHasWritableValue = hasWritableValue;
           currentHasTextPattern = hasTextPattern;
@@ -181,6 +189,35 @@ namespace RemoteInputBridge {
       }
     }
 
+    bool ShouldPreserveFocusOnSuggestionHover(AutomationElement el, ControlType ct, int pid) {
+      AutomationElement activeEl;
+      string activeSid;
+      int activePid;
+      lock (syncLock) {
+        activeEl = currentElement;
+        activeSid = currentSessionId;
+        activePid = currentPid;
+      }
+      if (activeEl == null || string.IsNullOrEmpty(activeSid) || pid != activePid) return false;
+      bool isPopupOrHoverControl =
+        ct == ControlType.ListItem ||
+        ct == ControlType.MenuItem ||
+        ct == ControlType.TreeItem ||
+        ct == ControlType.DataItem ||
+        ct == ControlType.List ||
+        ct == ControlType.Menu ||
+        ct == ControlType.ToolTip;
+      if (!isPopupOrHoverControl) {
+        try { isPopupOrHoverControl = !el.Current.IsKeyboardFocusable; } catch { }
+      }
+      if (!isPopupOrHoverControl) return false;
+      try {
+        return activeEl.Current.IsEnabled && !activeEl.Current.IsOffscreen;
+      } catch {
+        return false;
+      }
+    }
+
     void EmitIdle() {
       lock (syncLock) {
         currentElement = null;
@@ -197,6 +234,18 @@ namespace RemoteInputBridge {
         if (workerRunning || hasPendingUpdate) return;
       }
       if ((DateTime.UtcNow.Ticks - Interlocked.Read(ref lastRemoteApplyTicks)) < TimeSpan.FromMilliseconds(700).Ticks) return;
+
+      try {
+        var focused = AutomationElement.FocusedElement;
+        if (focused != null && focused.Current.ProcessId != selfPid) {
+          string rkey = GetRuntimeKey(focused);
+          if (!string.IsNullOrEmpty(rkey) && rkey != lastFocusedRuntimeKey) {
+            lastFocusedRuntimeKey = rkey;
+            InspectFocused();
+            return;
+          }
+        }
+      } catch { }
 
       AutomationElement el;
       string sid, prev, appName, fieldName;
@@ -419,6 +468,17 @@ namespace RemoteInputBridge {
       } catch (Exception ex) {
         error = ex.Message;
         return false;
+      }
+    }
+
+    static string GetRuntimeKey(AutomationElement el) {
+      if (el == null) return "";
+      try {
+        int[] rid = el.GetRuntimeId();
+        if (rid == null || rid.Length == 0) return "";
+        return string.Join(".", Array.ConvertAll(rid, x => x.ToString()));
+      } catch {
+        return "";
       }
     }
 
