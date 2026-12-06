@@ -185,25 +185,65 @@ namespace RemoteInputBridge {
     }
 
     public bool SendLiveActivityUpdate(ApnsConfig cfg, string appName, string fieldName, out string output) {
+      return SendLiveActivityUpdate(cfg, "input", appName, fieldName, null, null, null, null, null, null, out output);
+    }
+
+    public bool SendLiveActivityUpdate(
+      ApnsConfig cfg,
+      string mode,
+      string appName,
+      string fieldName,
+      string mediaTitle,
+      string mediaArtist,
+      bool? isPlaying,
+      string shareTitle,
+      string shareSubtitle,
+      bool? shareIsFile,
+      out string output
+    ) {
       output = "";
       if (!cfg.IsReady || string.IsNullOrWhiteSpace(cfg.ActivityToken)) {
         output = "Live Activity Token 尚未註冊";
         return false;
       }
+      string safeMode = (mode == "media" || mode == "share") ? mode : "input";
       if (cfg.IsRelayMode) {
-        string relayJson = string.Format(
-          "{{\"activityToken\":\"{0}\",\"appName\":\"{1}\",\"fieldName\":\"{2}\",\"sandbox\":{3}}}",
-          WsServer.EscapeJson(cfg.ActivityToken),
-          WsServer.EscapeJson(appName),
-          WsServer.EscapeJson(fieldName),
-          cfg.UseSandbox ? "true" : "false"
-        );
-        return PostRelay(cfg, "/push/liveactivity", relayJson, out output);
+        var sb = new StringBuilder();
+        sb.Append("{\"activityToken\":\"").Append(WsServer.EscapeJson(cfg.ActivityToken)).Append("\"");
+        sb.Append(",\"mode\":\"").Append(safeMode).Append("\"");
+        sb.Append(",\"appName\":\"").Append(WsServer.EscapeJson(appName ?? "")).Append("\"");
+        sb.Append(",\"fieldName\":\"").Append(WsServer.EscapeJson(fieldName ?? "")).Append("\"");
+        if (safeMode == "media") {
+          if (!string.IsNullOrEmpty(mediaTitle)) sb.Append(",\"mediaTitle\":\"").Append(WsServer.EscapeJson(mediaTitle)).Append("\"");
+          if (!string.IsNullOrEmpty(mediaArtist)) sb.Append(",\"mediaArtist\":\"").Append(WsServer.EscapeJson(mediaArtist)).Append("\"");
+          if (isPlaying.HasValue) sb.Append(",\"isPlaying\":").Append(isPlaying.Value ? "true" : "false");
+        } else if (safeMode == "share") {
+          if (!string.IsNullOrEmpty(shareTitle)) sb.Append(",\"shareTitle\":\"").Append(WsServer.EscapeJson(shareTitle)).Append("\"");
+          if (!string.IsNullOrEmpty(shareSubtitle)) sb.Append(",\"shareSubtitle\":\"").Append(WsServer.EscapeJson(shareSubtitle)).Append("\"");
+          if (shareIsFile.HasValue) sb.Append(",\"shareIsFile\":").Append(shareIsFile.Value ? "true" : "false");
+        }
+        sb.Append(",\"sandbox\":").Append(cfg.UseSandbox ? "true" : "false").Append("}");
+        return PostRelay(cfg, "/push/liveactivity", sb.ToString(), out output);
       }
+
       long ts = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+      var cs = new StringBuilder();
+      cs.Append("{\"appName\":\"").Append(WsServer.EscapeJson(appName ?? "")).Append("\"");
+      cs.Append(",\"fieldName\":\"").Append(WsServer.EscapeJson(fieldName ?? "")).Append("\"");
+      cs.Append(",\"mode\":\"").Append(safeMode).Append("\"");
+      if (safeMode == "media") {
+        if (!string.IsNullOrEmpty(mediaTitle)) cs.Append(",\"mediaTitle\":\"").Append(WsServer.EscapeJson(mediaTitle)).Append("\"");
+        if (!string.IsNullOrEmpty(mediaArtist)) cs.Append(",\"mediaArtist\":\"").Append(WsServer.EscapeJson(mediaArtist)).Append("\"");
+        if (isPlaying.HasValue) cs.Append(",\"isPlaying\":").Append(isPlaying.Value ? "true" : "false");
+      } else if (safeMode == "share") {
+        if (!string.IsNullOrEmpty(shareTitle)) cs.Append(",\"shareTitle\":\"").Append(WsServer.EscapeJson(shareTitle)).Append("\"");
+        if (!string.IsNullOrEmpty(shareSubtitle)) cs.Append(",\"shareSubtitle\":\"").Append(WsServer.EscapeJson(shareSubtitle)).Append("\"");
+        if (shareIsFile.HasValue) cs.Append(",\"shareIsFile\":").Append(shareIsFile.Value ? "true" : "false");
+      }
+      cs.Append("}");
       string payload = string.Format(
-        "{{\"aps\":{{\"timestamp\":{0},\"event\":\"update\",\"content-state\":{{\"appName\":\"{1}\",\"fieldName\":\"{2}\"}}}}}}",
-        ts, WsServer.EscapeJson(appName), WsServer.EscapeJson(fieldName)
+        "{{\"aps\":{{\"timestamp\":{0},\"event\":\"update\",\"content-state\":{1}}}}}",
+        ts, cs.ToString()
       );
       return PostApns(cfg, cfg.ActivityToken, "liveactivity", cfg.BundleId + ".push-type.liveactivity", payload, out output);
     }

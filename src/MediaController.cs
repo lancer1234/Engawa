@@ -234,6 +234,14 @@ namespace RemoteInputBridge {
       }
     }
 
+    static ImageCodecInfo GetJpegCodec() {
+      var codecs = ImageCodecInfo.GetImageEncoders();
+      for (int i = 0; i < codecs.Length; i++) {
+        if (codecs[i].FormatID == ImageFormat.Jpeg.Guid) return codecs[i];
+      }
+      return null;
+    }
+
     static string ReadThumbnailDataUrl(IRandomAccessStreamReference thumbRef) {
       if (thumbRef == null) return "";
       try {
@@ -247,7 +255,7 @@ namespace RemoteInputBridge {
             reader.ReadBytes(raw);
             using (var msIn = new MemoryStream(raw))
             using (var img = Image.FromStream(msIn)) {
-              int maxDim = 160;
+              int maxDim = 512;
               int w = img.Width, h = img.Height;
               if (w <= 0 || h <= 0) return "";
               double scale = Math.Min(1.0, (double)maxDim / Math.Max(w, h));
@@ -256,9 +264,20 @@ namespace RemoteInputBridge {
               using (var bmp = new Bitmap(nw, nh))
               using (var g = Graphics.FromImage(bmp))
               using (var msOut = new MemoryStream()) {
+                g.CompositingQuality = CompositingQuality.HighQuality;
+                g.SmoothingMode = SmoothingMode.HighQuality;
                 g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
                 g.DrawImage(img, 0, 0, nw, nh);
-                bmp.Save(msOut, ImageFormat.Jpeg);
+                var jpegCodec = GetJpegCodec();
+                if (jpegCodec != null) {
+                  using (var encParams = new EncoderParameters(1)) {
+                    encParams.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 88L);
+                    bmp.Save(msOut, jpegCodec, encParams);
+                  }
+                } else {
+                  bmp.Save(msOut, ImageFormat.Jpeg);
+                }
                 return "data:image/jpeg;base64," + Convert.ToBase64String(msOut.ToArray());
               }
             }

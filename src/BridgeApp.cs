@@ -79,12 +79,22 @@ namespace RemoteInputBridge {
     string pendingPushFirstId = "";
     readonly string initialSendTarget;
     uint pendingEmptySeq;
+    sealed class PendingLiveActivityState {
+      public string Mode = "input";
+      public string AppName = "";
+      public string FieldName = "";
+      public string MediaTitle;
+      public string MediaArtist;
+      public bool? IsPlaying;
+      public string ShareTitle;
+      public string ShareSubtitle;
+      public bool? ShareIsFile;
+      public string Signature = "";
+    }
     readonly object liveActivityLock = new object();
     System.Threading.Timer liveActivityDebounceTimer;
-    string pendingLaApp = "";
-    string pendingLaField = "";
-    string lastPushedLaApp = null;
-    string lastPushedLaField = null;
+    PendingLiveActivityState pendingLaState;
+    string lastPushedLaSignature = null;
     volatile bool suppressClipboard;
     FocusFieldInfo lastEditableFocus;
 
@@ -317,9 +327,15 @@ namespace RemoteInputBridge {
       discovery.Start();
       ReloadApns(false);
       uia.Start();
-      media.MediaChanged += info => { if (ws != null) ws.BroadcastMedia(info); };
+      media.MediaChanged += info => {
+        if (ws != null) ws.BroadcastMedia(info);
+        if (lastEditableFocus == null && (ws == null || ws.ClientCount == 0)) {
+          QueueLiveActivityFromMediaOrIdle(info);
+        }
+      };
       media.DiagnosticLog = msg => SafeUI(() => Log(msg));
       media.Start();
+      RefreshMediaPollingActive();
       UpdateConnectionUi();
       Log(L("伺服器已啟動於連接埠 " + Port + "（Token=" + pairingToken + "，UDP 探索埠 " + LanDiscoveryResponder.DiscoveryPort + "）",
             "Server listening on port " + Port + " (Token=" + pairingToken + ", UDP discovery " + LanDiscoveryResponder.DiscoveryPort + ")"));
@@ -414,8 +430,13 @@ namespace RemoteInputBridge {
 
     void WireWsEvents() {
       ws.ClientCountChanged += count => {
-        media.SetHasClients(count > 0);
-        if (count == 0) gamepad.ResetState();
+        RefreshMediaPollingActive();
+        if (count == 0) {
+          gamepad.ResetState();
+          lock (liveActivityLock) {
+            lastPushedLaSignature = null;
+          }
+        }
         if (count > 0) {
           if (lastEditableFocus != null) ws.BroadcastFocus(lastEditableFocus);
           else ws.BroadcastFocus(new FocusFieldInfo { SessionId = "", IsEditable = false, AppName = "", FieldName = "", Text = "" });
@@ -532,6 +553,24 @@ namespace RemoteInputBridge {
       string outLog;
       bool ok = apns.SendShareAlert(apnsCfg, pushTitle, pushBody, firstId, out outLog);
       if (!ok) SafeUI(() => Log(L("背景傳檔推播失敗：", "Background share push failed: ") + outLog));
+      if (!string.IsNullOrEmpty(apnsCfg.ActivityToken)) {
+        bool isFile = !string.Equals(firstId, "url", StringComparison.OrdinalIgnoreCase);
+        string laHeader = count > 1
+          ? L(string.Format("收到 {0} 個傳送項目", count), string.Format("{0} Items Received", count))
+          : (isFile ? L("收到電腦檔案", "File from PC") : L("收到電腦網頁", "Link from PC"));
+        string laSub = count > 1
+          ? L(string.Format("共 {0} 個項目 · 點一下查看", count), string.Format("{0} items · Tap to view", count))
+          : L("點一下查看與儲存", "Tap to view & save");
+        QueueLiveActivityState(new PendingLiveActivityState {
+          Mode = "share",
+          AppName = laHeader,
+          FieldName = firstLabel,
+          ShareTitle = firstLabel,
+          ShareSubtitle = laSub,
+          ShareIsFile = isFile,
+          Signature = string.Format("share|{0}|{1}|{2}", count, firstLabel, firstId)
+        });
+      }
     }
 
     void ShareTargetToPhone(string target) {
@@ -637,9 +676,9 @@ namespace RemoteInputBridge {
           apnsCfg.ActivityToken = actToken;
           changed = true;
           lock (liveActivityLock) {
-            lastPushedLaApp = null;
-            lastPushedLaField = null;
+            lastPushedLaSignature = null;
           }
+          RefreshMediaPollingActive();
         }
         if (sandbox.HasValue && apnsCfg.UseSandbox != sandbox.Value) { apnsCfg.UseSandbox = sandbox.Value; changed = true; }
         if (changed) SaveState();
@@ -709,45 +748,111 @@ namespace RemoteInputBridge {
             ? string.Format(L("目前聚焦：{0} · {1}（{2} 字）", "Focused: {0} · {1} ({2} chars)"), info.AppName, info.FieldName, (info.Text ?? "").Length)
             : L("目前聚焦輸入框：未選取可編輯區域", "Focused text field: None");
         });
-        if (info.IsEditable && apnsCfg.IsReady && !string.IsNullOrEmpty(apnsCfg.ActivityToken)) {
-          QueueLiveActivityUpdate(info.AppName, info.FieldName);
+        // When iPhone is in background/locked (ws.ClientCount == 0), push Live Activity via APNs Relay.
+        // When foregrounded & connected on LAN Wi-Fi, iOS updates ActivityKit directly in <5ms with artwork.
+        if ((ws == null || ws.ClientCount == 0) && apnsCfg.IsReady && !string.IsNullOrEmpty(apnsCfg.ActivityToken)) {
+          if (info.IsEditable) {
+            string app = string.IsNullOrEmpty(info.AppName) ? "Windows" : info.AppName;
+            string field = string.IsNullOrEmpty(info.FieldName) ? L("文字輸入框", "Text Field") : info.FieldName;
+            QueueLiveActivityState(new PendingLiveActivityState {
+              Mode = "input",
+              AppName = app,
+              FieldName = field,
+              Signature = "input|" + app + "|" + field
+            });
+          } else {
+            QueueLiveActivityFromMediaOrIdle(media.GetSnapshot());
+          }
         }
       };
     }
 
-    void QueueLiveActivityUpdate(string appName, string fieldName) {
-      string nextApp = appName ?? "";
-      string nextField = fieldName ?? "";
+    void RefreshMediaPollingActive() {
+      bool active = (ws != null && ws.ClientCount > 0) ||
+        (apnsCfg != null && apnsCfg.IsReady && !string.IsNullOrEmpty(apnsCfg.ActivityToken));
+      media.SetHasClients(active);
+    }
+
+    static string CleanMediaAppDisplay(string raw) {
+      if (string.IsNullOrWhiteSpace(raw)) return "Media";
+      string s = raw.Trim();
+      if (s.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) s = s.Substring(0, s.Length - 4);
+      string lower = s.ToLowerInvariant();
+      if (lower == "spotify") return "Spotify";
+      if (lower == "chrome") return "Chrome";
+      if (lower == "msedge") return "Edge";
+      if (lower == "firefox") return "Firefox";
+      if (lower == "vlc") return "VLC";
+      int bang = s.LastIndexOf('!');
+      if (bang >= 0 && bang + 1 < s.Length) return s.Substring(bang + 1);
+      return s;
+    }
+
+    void QueueLiveActivityFromMediaOrIdle(MediaStateInfo info) {
+      if (apnsCfg == null || !apnsCfg.IsReady || string.IsNullOrEmpty(apnsCfg.ActivityToken)) return;
+      if (info != null && info.HasSession && !string.IsNullOrWhiteSpace(info.Title)) {
+        string app = CleanMediaAppDisplay(info.AppId);
+        string title = info.Title.Trim();
+        string artist = (info.Artist ?? "").Trim();
+        QueueLiveActivityState(new PendingLiveActivityState {
+          Mode = "media",
+          AppName = app,
+          FieldName = title,
+          MediaTitle = title,
+          MediaArtist = artist,
+          IsPlaying = info.IsPlaying,
+          Signature = string.Format("media|{0}|{1}|{2}|{3}", app, title, artist, info.IsPlaying)
+        });
+      } else {
+        string idleField = L("等待電腦輸入框焦點", "Waiting for PC text field");
+        QueueLiveActivityState(new PendingLiveActivityState {
+          Mode = "input",
+          AppName = "RemoteInputBridge",
+          FieldName = idleField,
+          Signature = "input|RemoteInputBridge|" + idleField
+        });
+      }
+    }
+
+    void QueueLiveActivityState(PendingLiveActivityState next) {
+      if (next == null) return;
       lock (liveActivityLock) {
-        // Ignore text-only polling events where the focused app/field label has not changed.
-        if (string.Equals(nextApp, lastPushedLaApp, StringComparison.Ordinal) &&
-            string.Equals(nextField, lastPushedLaField, StringComparison.Ordinal)) {
+        if (string.Equals(next.Signature, lastPushedLaSignature, StringComparison.Ordinal)) {
           return;
         }
-        pendingLaApp = nextApp;
-        pendingLaField = nextField;
+        pendingLaState = next;
       }
       if (liveActivityDebounceTimer != null) {
-        liveActivityDebounceTimer.Change(300, Timeout.Infinite);
+        liveActivityDebounceTimer.Change(250, Timeout.Infinite);
       }
     }
 
     void FlushLiveActivityUpdate() {
-      string app, field;
+      PendingLiveActivityState state;
       lock (liveActivityLock) {
-        app = pendingLaApp;
-        field = pendingLaField;
-        if (string.Equals(app, lastPushedLaApp, StringComparison.Ordinal) &&
-            string.Equals(field, lastPushedLaField, StringComparison.Ordinal)) {
+        state = pendingLaState;
+        pendingLaState = null;
+        if (state == null || string.Equals(state.Signature, lastPushedLaSignature, StringComparison.Ordinal)) {
           return;
         }
-        lastPushedLaApp = app;
-        lastPushedLaField = field;
+        lastPushedLaSignature = state.Signature;
       }
       if (!apnsCfg.IsReady || string.IsNullOrEmpty(apnsCfg.ActivityToken)) return;
       ThreadPool.QueueUserWorkItem(_ => {
         string outMsg;
-        if (!apns.SendLiveActivityUpdate(apnsCfg, app, field, out outMsg)) {
+        if (!apns.SendLiveActivityUpdate(
+          apnsCfg,
+          state.Mode,
+          state.AppName,
+          state.FieldName,
+          state.MediaTitle,
+          state.MediaArtist,
+          state.IsPlaying,
+          state.ShareTitle,
+          state.ShareSubtitle,
+          state.ShareIsFile,
+          out outMsg
+        )) {
           SafeUI(() => Log(L("Live Activity 更新失敗：" + outMsg, "Live Activity update failed: " + outMsg)));
         }
       });
