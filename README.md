@@ -1,8 +1,8 @@
 # RemoteInputBridge
 
-**用手機打字或語音聽寫，低延遲即時同步到 Windows 輸入框與剪貼簿！**
+**跨平台傳輸從沒那麼簡單過——右鍵／拖曳多檔秒傳手機，並用手機打字或語音聽寫即時同步到 Windows！**
 
-由 [MAKOTO LAB](https://makotolab.tw/) 開發的輕量 Windows 跨裝置輸入橋接工具。讓您在電腦上點擊任意輸入框時，能直接用手機鍵盤、滑動輸入或語音聽寫即時打字回傳電腦，並隨時將電腦複製的文字一鍵同步到手機上。
+由 [MAKOTO LAB](https://makotolab.tw/) 開發的輕量 Windows × iOS 跨裝置橋接工具。Windows 端對檔案按右鍵「傳送到手機」或一次拖曳多檔進系統列浮動視窗即可不限大小無線串流給 iPhone、複製圖片無損原圖同步；同時讓您在電腦點擊任意輸入框時，直接用手機鍵盤或語音聽寫即時打字回傳電腦。
 
 **[下載 Windows 安裝檔 (v1.4.9)](https://github.com/lancer1234/RemoteInputBridge/releases/tag/v1.4.9)** · [所有版本 Releases](https://github.com/lancer1234/RemoteInputBridge/releases) · [官方介紹頁](https://makotolab.tw/projects/remote-input-bridge/) · [隱私權聲明](https://makotolab.tw/privacy/)
 
