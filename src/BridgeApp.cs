@@ -86,6 +86,10 @@ namespace RemoteInputBridge {
       public string MediaTitle;
       public string MediaArtist;
       public bool? IsPlaying;
+      public bool? IsLive;
+      public string MediaArtBase64;
+      public double? PositionSec;
+      public double? DurationSec;
       public string ShareTitle;
       public string ShareSubtitle;
       public bool? ShareIsFile;
@@ -794,6 +798,9 @@ namespace RemoteInputBridge {
         string app = CleanMediaAppDisplay(info.AppId);
         string title = info.Title.Trim();
         string artist = (info.Artist ?? "").Trim();
+        bool hasValidDuration = info.DurationSec > 0 && info.DurationSec <= 86400;
+        bool isLive = !hasValidDuration;
+        string liveArt = info.LiveArtBase64 ?? "";
         QueueLiveActivityState(new PendingLiveActivityState {
           Mode = "media",
           AppName = app,
@@ -801,7 +808,11 @@ namespace RemoteInputBridge {
           MediaTitle = title,
           MediaArtist = artist,
           IsPlaying = info.IsPlaying,
-          Signature = string.Format("media|{0}|{1}|{2}|{3}", app, title, artist, info.IsPlaying)
+          IsLive = isLive,
+          MediaArtBase64 = liveArt,
+          PositionSec = hasValidDuration ? (double?)info.PositionSec : null,
+          DurationSec = hasValidDuration ? (double?)info.DurationSec : null,
+          Signature = string.Format("media|{0}|{1}|{2}|{3}|{4}|{5}", app, title, artist, info.IsPlaying, isLive, liveArt.Length)
         });
       } else {
         string idleField = L("等待電腦輸入框焦點", "Waiting for PC text field");
@@ -848,6 +859,10 @@ namespace RemoteInputBridge {
           state.MediaTitle,
           state.MediaArtist,
           state.IsPlaying,
+          state.IsLive,
+          state.MediaArtBase64,
+          state.PositionSec,
+          state.DurationSec,
           state.ShareTitle,
           state.ShareSubtitle,
           state.ShareIsFile,

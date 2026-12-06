@@ -20,6 +20,7 @@ namespace RemoteInputBridge {
     public double PositionSec;
     public double DurationSec;
     public string ThumbBase64 = "";
+    public string LiveArtBase64 = "";
   }
 
   public sealed class MediaController : IDisposable {
@@ -36,6 +37,7 @@ namespace RemoteInputBridge {
     string lastSignature = "";
     string lastThumbKey = "";
     string lastThumbBase64 = "";
+    string lastLiveArtBase64 = "";
     MediaStateInfo lastState = new MediaStateInfo();
     readonly object stateLock = new object();
     readonly object seekLock = new object();
@@ -65,7 +67,8 @@ namespace RemoteInputBridge {
           IsPlaying = lastState.IsPlaying,
           PositionSec = lastState.PositionSec,
           DurationSec = lastState.DurationSec,
-          ThumbBase64 = lastState.ThumbBase64
+          ThumbBase64 = lastState.ThumbBase64,
+          LiveArtBase64 = lastState.LiveArtBase64
         };
       }
     }
@@ -99,9 +102,12 @@ namespace RemoteInputBridge {
               string thumbKey = info.AppId + "|" + info.Title + "|" + info.Artist;
               if (thumbKey != lastThumbKey) {
                 lastThumbKey = thumbKey;
-                lastThumbBase64 = ReadThumbnailDataUrl(props.Thumbnail);
+                string liveArt;
+                lastThumbBase64 = ReadThumbnailDataUrl(props.Thumbnail, out liveArt);
+                lastLiveArtBase64 = liveArt;
               }
               info.ThumbBase64 = lastThumbBase64;
+              info.LiveArtBase64 = lastLiveArtBase64;
             }
           } catch { }
           try {
@@ -242,7 +248,42 @@ namespace RemoteInputBridge {
       return null;
     }
 
-    static string ReadThumbnailDataUrl(IRandomAccessStreamReference thumbRef) {
+    static string BuildCompactLiveActivityArt(Image src, ImageCodecInfo jpegCodec) {
+      if (src == null || src.Width <= 0 || src.Height <= 0) return "";
+      int[] edges = new int[] { 64, 52, 44 };
+      long[] qualities = new long[] { 54L, 46L, 38L };
+      for (int i = 0; i < edges.Length; i++) {
+        int edge = edges[i];
+        using (var bmp = new Bitmap(edge, edge))
+        using (var g = Graphics.FromImage(bmp))
+        using (var ms = new MemoryStream()) {
+          g.CompositingQuality = CompositingQuality.HighQuality;
+          g.SmoothingMode = SmoothingMode.HighQuality;
+          g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+          g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+          double scale = Math.Max((double)edge / src.Width, (double)edge / src.Height);
+          int drawW = (int)Math.Round(src.Width * scale);
+          int drawH = (int)Math.Round(src.Height * scale);
+          int ox = (edge - drawW) / 2;
+          int oy = (edge - drawH) / 2;
+          g.DrawImage(src, ox, oy, drawW, drawH);
+          if (jpegCodec != null) {
+            using (var ep = new EncoderParameters(1)) {
+              ep.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, qualities[i]);
+              bmp.Save(ms, jpegCodec, ep);
+            }
+          } else {
+            bmp.Save(ms, ImageFormat.Jpeg);
+          }
+          string b64 = Convert.ToBase64String(ms.ToArray());
+          if (b64.Length <= 1900) return b64;
+        }
+      }
+      return "";
+    }
+
+    static string ReadThumbnailDataUrl(IRandomAccessStreamReference thumbRef, out string liveArtBase64) {
+      liveArtBase64 = "";
       if (thumbRef == null) return "";
       try {
         using (var stream = AwaitOp(thumbRef.OpenReadAsync(), 1200)) {
@@ -255,6 +296,8 @@ namespace RemoteInputBridge {
             reader.ReadBytes(raw);
             using (var msIn = new MemoryStream(raw))
             using (var img = Image.FromStream(msIn)) {
+              var jpegCodec = GetJpegCodec();
+              liveArtBase64 = BuildCompactLiveActivityArt(img, jpegCodec);
               int maxDim = 512;
               int w = img.Width, h = img.Height;
               if (w <= 0 || h <= 0) return "";
@@ -269,7 +312,6 @@ namespace RemoteInputBridge {
                 g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                 g.PixelOffsetMode = PixelOffsetMode.HighQuality;
                 g.DrawImage(img, 0, 0, nw, nh);
-                var jpegCodec = GetJpegCodec();
                 if (jpegCodec != null) {
                   using (var encParams = new EncoderParameters(1)) {
                     encParams.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 88L);

@@ -185,7 +185,7 @@ namespace RemoteInputBridge {
     }
 
     public bool SendLiveActivityUpdate(ApnsConfig cfg, string appName, string fieldName, out string output) {
-      return SendLiveActivityUpdate(cfg, "input", appName, fieldName, null, null, null, null, null, null, out output);
+      return SendLiveActivityUpdate(cfg, "input", appName, fieldName, null, null, null, null, null, null, null, null, null, null, out output);
     }
 
     public bool SendLiveActivityUpdate(
@@ -196,6 +196,10 @@ namespace RemoteInputBridge {
       string mediaTitle,
       string mediaArtist,
       bool? isPlaying,
+      bool? isLive,
+      string mediaArtBase64,
+      double? positionSec,
+      double? durationSec,
       string shareTitle,
       string shareSubtitle,
       bool? shareIsFile,
@@ -207,6 +211,7 @@ namespace RemoteInputBridge {
         return false;
       }
       string safeMode = (mode == "media" || mode == "share") ? mode : "input";
+      var inv = System.Globalization.CultureInfo.InvariantCulture;
       if (cfg.IsRelayMode) {
         var sb = new StringBuilder();
         sb.Append("{\"activityToken\":\"").Append(WsServer.EscapeJson(cfg.ActivityToken)).Append("\"");
@@ -217,6 +222,16 @@ namespace RemoteInputBridge {
           if (!string.IsNullOrEmpty(mediaTitle)) sb.Append(",\"mediaTitle\":\"").Append(WsServer.EscapeJson(mediaTitle)).Append("\"");
           if (!string.IsNullOrEmpty(mediaArtist)) sb.Append(",\"mediaArtist\":\"").Append(WsServer.EscapeJson(mediaArtist)).Append("\"");
           if (isPlaying.HasValue) sb.Append(",\"isPlaying\":").Append(isPlaying.Value ? "true" : "false");
+          if (isLive.HasValue) sb.Append(",\"isLive\":").Append(isLive.Value ? "true" : "false");
+          if (!string.IsNullOrEmpty(mediaArtBase64) && mediaArtBase64.Length <= 2200) {
+            sb.Append(",\"mediaArtBase64\":\"").Append(WsServer.EscapeJson(mediaArtBase64)).Append("\"");
+          }
+          if (positionSec.HasValue && !double.IsNaN(positionSec.Value) && !double.IsInfinity(positionSec.Value)) {
+            sb.Append(",\"positionSec\":").Append(positionSec.Value.ToString("0.##", inv));
+          }
+          if (durationSec.HasValue && !double.IsNaN(durationSec.Value) && !double.IsInfinity(durationSec.Value)) {
+            sb.Append(",\"durationSec\":").Append(durationSec.Value.ToString("0.##", inv));
+          }
         } else if (safeMode == "share") {
           if (!string.IsNullOrEmpty(shareTitle)) sb.Append(",\"shareTitle\":\"").Append(WsServer.EscapeJson(shareTitle)).Append("\"");
           if (!string.IsNullOrEmpty(shareSubtitle)) sb.Append(",\"shareSubtitle\":\"").Append(WsServer.EscapeJson(shareSubtitle)).Append("\"");
@@ -235,6 +250,20 @@ namespace RemoteInputBridge {
         if (!string.IsNullOrEmpty(mediaTitle)) cs.Append(",\"mediaTitle\":\"").Append(WsServer.EscapeJson(mediaTitle)).Append("\"");
         if (!string.IsNullOrEmpty(mediaArtist)) cs.Append(",\"mediaArtist\":\"").Append(WsServer.EscapeJson(mediaArtist)).Append("\"");
         if (isPlaying.HasValue) cs.Append(",\"isPlaying\":").Append(isPlaying.Value ? "true" : "false");
+        if (isLive.HasValue) cs.Append(",\"isLive\":").Append(isLive.Value ? "true" : "false");
+        if (!string.IsNullOrEmpty(mediaArtBase64) && mediaArtBase64.Length <= 2200) {
+          cs.Append(",\"mediaArtBase64\":\"").Append(WsServer.EscapeJson(mediaArtBase64)).Append("\"");
+        }
+        if (durationSec.HasValue && durationSec.Value > 0 && durationSec.Value <= 86400 && positionSec.HasValue) {
+          double clampedPos = Math.Max(0, Math.Min(durationSec.Value, positionSec.Value));
+          double prog = Math.Max(0, Math.Min(1, clampedPos / durationSec.Value));
+          cs.Append(",\"mediaProgress\":").Append(prog.ToString("0.###", inv));
+          if (isPlaying.HasValue && isPlaying.Value) {
+            double nowApple = (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0) - 978307200.0;
+            cs.Append(",\"mediaStartDate\":").Append((nowApple - clampedPos).ToString("0.##", inv));
+            cs.Append(",\"mediaEndDate\":").Append((nowApple + Math.Max(1.0, durationSec.Value - clampedPos)).ToString("0.##", inv));
+          }
+        }
       } else if (safeMode == "share") {
         if (!string.IsNullOrEmpty(shareTitle)) cs.Append(",\"shareTitle\":\"").Append(WsServer.EscapeJson(shareTitle)).Append("\"");
         if (!string.IsNullOrEmpty(shareSubtitle)) cs.Append(",\"shareSubtitle\":\"").Append(WsServer.EscapeJson(shareSubtitle)).Append("\"");
