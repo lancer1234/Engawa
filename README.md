@@ -23,9 +23,28 @@
 
 ## 快速開始（Windows 10 / 11）
 
-1. 前往 [Releases](https://github.com/lancer1234/RemoteInputBridge/releases/latest) 下載並執行 **`RemoteInputBridge-Setup.exe`**。
+1. 前往 [Releases](https://github.com/lancer1234/RemoteInputBridge/releases/latest) 下載並執行 **`RemoteInputBridge-Setup.exe`**（自動設定開機自啟、防火牆與虛擬手把驅動；若跳出 Windows SmartScreen 提示，點「其他資訊 → 仍要執行」即可）。
 2. 在 iPhone 前往 [App Store](https://apps.apple.com/app/remoteinput/id6843201241) 下載 **RemoteInput**，並連上同一個 Wi-Fi。
-3. 開啟 App 自動探索配對（或掃描視窗 QR Code），即可開始使用。
+3. 開啟 App 自動探索配對，或用 iPhone 相機掃描 Windows 視窗 QR Code 即可連線；Android 或其他手機也能直接用瀏覽器開啟視窗顯示的區網網址免裝 App 使用。
+
+---
+
+## 使用教學
+
+### 1. 傳送檔案、截圖與網頁到手機
+- **拖曳多檔快傳**：點一下 Windows 右下角系統列的 RemoteInputBridge 圖示開啟浮動視窗，將單個或多個檔案直接拖曳進去即可原速串流給手機（大檔不限大小）。
+- **檔案總管右鍵傳送**：對檔案按右鍵（Windows 11 點「顯示其他選項」）→「**RemoteInputBridge：傳送至手機**」。
+- **傳送目前網頁**：在 Chrome / Edge 瀏覽網頁時按 **`Ctrl + Alt + S`**，或拖曳網址列左側圖示進拖曳框；也可載入專案內的 `chrome-extension/` 資料夾在 Chrome 右鍵一鍵傳送。
+- **無損截圖同步**：在電腦按 `Ctrl + C` 複製圖片或截圖，手機端自動無損同步，可一鍵複製或存入相簿。
+
+### 2. 用手機打字與喚醒
+- 在電腦點擊任意輸入框（瀏覽器、LINE、記事本、VS Code 等），手機會即時同步焦點並可直接用手機鍵盤／語音聽寫輸入。
+- 若 iPhone 鎖屏休眠，在電腦按 **`Ctrl + Alt + P`** 可發送推播喚醒手機進入輸入；傳檔給休眠中的手機也會自動推播提醒。
+
+### 3. 觸控板、多媒體遙控與遊戲手把（Pro）
+- **觸控板 & 簡報**：單指移動與點擊、雙指右鍵與捲動，支援簡報上下頁切換。
+- **多媒體遙控**：即時同步電腦播放封面，支援拖曳進度條、上下首與系統音量調整。
+- **Xbox 360 / PS4 虛擬手把**：將 iPhone **橫握**即可展開全螢幕手把配置（安裝精靈已內建 `ViGEmBus` 驅動，Steam 可直接辨識）。
 
 ---
 
