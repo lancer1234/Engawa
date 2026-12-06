@@ -30,7 +30,7 @@ namespace RemoteInputBridge {
     [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
 
     const int Port = 19845;
-    const string AppVersion = "1.4.6";
+    const string AppVersion = "1.4.7";
     const int PushHotkeyId = 0x5249;
     const int WM_CLIPBOARDUPDATE = 0x031D;
     const int MaxClipboardItems = 20;
@@ -224,7 +224,9 @@ namespace RemoteInputBridge {
       };
 
       StartServer();
-      discovery = new LanDiscoveryResponder(() => GetLocalIPv4(), Port);
+      discovery = new LanDiscoveryResponder(() => GetLocalIPv4(), Port, () => pairingToken);
+      discovery.UdpMouseReceived += (action, dx, dy) => HandleMouseAction(action, dx, dy);
+      discovery.UdpGamepadReceived += (mode, btns, lx, ly, rx, ry, lt, rt) => gamepad.ApplyState(mode, btns, lx, ly, rx, ry, lt, rt);
       discovery.Start();
       ReloadApns(false);
       uia.Start();
@@ -313,31 +315,35 @@ namespace RemoteInputBridge {
       };
 
       ws.MouseActionReceived += (action, dx, dy) => {
-        if (action == "move") {
-          var inp = new Input[1];
-          inp[0].type = 0; inp[0].data.mouse.x = dx; inp[0].data.mouse.y = dy; inp[0].data.mouse.flags = 0x0001;
-          SendInput(1, inp, Marshal.SizeOf(typeof(Input)));
-        } else if (action == "scroll") {
-          var inp = new Input[1];
-          inp[0].type = 0; inp[0].data.mouse.data = unchecked((uint)dy); inp[0].data.mouse.flags = 0x0800;
-          SendInput(1, inp, Marshal.SizeOf(typeof(Input)));
-        } else if (action == "left_click") {
-          var inp = new Input[2];
-          inp[0].type = 0; inp[0].data.mouse.flags = 0x0002;
-          inp[1].type = 0; inp[1].data.mouse.flags = 0x0004;
-          SendInput(2, inp, Marshal.SizeOf(typeof(Input)));
-        } else if (action == "right_click") {
-          var inp = new Input[2];
-          inp[0].type = 0; inp[0].data.mouse.flags = 0x0008;
-          inp[1].type = 0; inp[1].data.mouse.flags = 0x0010;
-          SendInput(2, inp, Marshal.SizeOf(typeof(Input)));
-        } else if (action == "left_down" || action == "left_up" || action == "right_down" || action == "right_up") {
-          var inp = new Input[1];
-          inp[0].type = 0;
-          inp[0].data.mouse.flags = action == "left_down" ? 0x0002u : action == "left_up" ? 0x0004u : action == "right_down" ? 0x0008u : 0x0010u;
-          SendInput(1, inp, Marshal.SizeOf(typeof(Input)));
-        }
+        HandleMouseAction(action, dx, dy);
       };
+    }
+
+    void HandleMouseAction(string action, int dx, int dy) {
+      if (action == "move") {
+        var inp = new Input[1];
+        inp[0].type = 0; inp[0].data.mouse.x = dx; inp[0].data.mouse.y = dy; inp[0].data.mouse.flags = 0x0001;
+        SendInput(1, inp, Marshal.SizeOf(typeof(Input)));
+      } else if (action == "scroll") {
+        var inp = new Input[1];
+        inp[0].type = 0; inp[0].data.mouse.data = unchecked((uint)dy); inp[0].data.mouse.flags = 0x0800;
+        SendInput(1, inp, Marshal.SizeOf(typeof(Input)));
+      } else if (action == "left_click") {
+        var inp = new Input[2];
+        inp[0].type = 0; inp[0].data.mouse.flags = 0x0002;
+        inp[1].type = 0; inp[1].data.mouse.flags = 0x0004;
+        SendInput(2, inp, Marshal.SizeOf(typeof(Input)));
+      } else if (action == "right_click") {
+        var inp = new Input[2];
+        inp[0].type = 0; inp[0].data.mouse.flags = 0x0008;
+        inp[1].type = 0; inp[1].data.mouse.flags = 0x0010;
+        SendInput(2, inp, Marshal.SizeOf(typeof(Input)));
+      } else if (action == "left_down" || action == "left_up" || action == "right_down" || action == "right_up") {
+        var inp = new Input[1];
+        inp[0].type = 0;
+        inp[0].data.mouse.flags = action == "left_down" ? 0x0002u : action == "left_up" ? 0x0004u : action == "right_down" ? 0x0008u : 0x0010u;
+        SendInput(1, inp, Marshal.SizeOf(typeof(Input)));
+      }
 
       ws.ApnsTokenReceived += (devToken, actToken, sandbox) => {
         bool changed = false;

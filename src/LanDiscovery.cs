@@ -21,6 +21,10 @@ namespace RemoteInputBridge {
 
     readonly Func<string> ipProvider;
     readonly int wsPort;
+    readonly Func<string> tokenProvider;
+
+    public event Action<string, int, int> UdpMouseReceived;
+    public event Action<string, ushort, double, double, double, double, double, double> UdpGamepadReceived;
 
     UdpClient udp;
     Thread udpThread;
@@ -31,9 +35,10 @@ namespace RemoteInputBridge {
 
     volatile bool running;
 
-    public LanDiscoveryResponder(Func<string> ipProvider, int wsPort) {
+    public LanDiscoveryResponder(Func<string> ipProvider, int wsPort, Func<string> tokenProvider = null) {
       this.ipProvider = ipProvider;
       this.wsPort = wsPort;
+      this.tokenProvider = tokenProvider;
       this.mdnsEndPoint = new IPEndPoint(IPAddress.Parse(MdnsGroup), MdnsPort);
     }
 
@@ -65,6 +70,14 @@ namespace RemoteInputBridge {
           byte[] data = udp.Receive(ref remote);
           if (data == null || data.Length == 0) continue;
           string msg = Encoding.UTF8.GetString(data).Trim();
+          if (msg.StartsWith("RIBM|", StringComparison.Ordinal)) {
+            HandleUdpMouse(msg);
+            continue;
+          }
+          if (msg.StartsWith("RIBG|", StringComparison.Ordinal)) {
+            HandleUdpGamepad(msg);
+            continue;
+          }
           if (!string.Equals(msg, ProbeMagic, StringComparison.Ordinal)) continue;
 
           string ip = GetCurrentIp();
@@ -81,6 +94,36 @@ namespace RemoteInputBridge {
           if (!running) break;
         }
       }
+    }
+
+    void HandleUdpMouse(string msg) {
+      if (UdpMouseReceived == null || tokenProvider == null) return;
+      string[] parts = msg.Split('|');
+      if (parts.Length < 5) return;
+      string expected = tokenProvider();
+      if (!string.IsNullOrEmpty(expected) && !string.Equals(parts[1], expected, StringComparison.Ordinal)) return;
+      int dx = 0, dy = 0;
+      int.TryParse(parts[3], out dx);
+      int.TryParse(parts[4], out dy);
+      UdpMouseReceived(parts[2], dx, dy);
+    }
+
+    void HandleUdpGamepad(string msg) {
+      if (UdpGamepadReceived == null || tokenProvider == null) return;
+      string[] parts = msg.Split('|');
+      if (parts.Length < 10) return;
+      string expected = tokenProvider();
+      if (!string.IsNullOrEmpty(expected) && !string.Equals(parts[1], expected, StringComparison.Ordinal)) return;
+      ushort btns = 0;
+      double lx = 0, ly = 0, rx = 0, ry = 0, lt = 0, rt = 0;
+      ushort.TryParse(parts[3], out btns);
+      double.TryParse(parts[4], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out lx);
+      double.TryParse(parts[5], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out ly);
+      double.TryParse(parts[6], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out rx);
+      double.TryParse(parts[7], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out ry);
+      double.TryParse(parts[8], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out lt);
+      double.TryParse(parts[9], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out rt);
+      UdpGamepadReceived(parts[2], btns, lx, ly, rx, ry, lt, rt);
     }
 
     void StartMdnsResponder() {
