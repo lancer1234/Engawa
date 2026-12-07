@@ -82,49 +82,51 @@ namespace RemoteInputBridge {
           return;
         }
 
-        var ct = el.Current.ControlType;
-        string frameworkId = "";
-        try { frameworkId = el.Current.FrameworkId ?? ""; } catch { }
-        string className = "";
-        try { className = el.Current.ClassName ?? ""; } catch { }
-        string autoId = "";
-        try { autoId = el.Current.AutomationId ?? ""; } catch { }
+        ControlType ct;
+        string frameworkId, className;
+        bool isEditType, hasWritableValue, hasTextPattern, isValueReadOnly;
+        object vpObj, tpObj;
 
-        object vpObj = null;
-        bool hasValuePattern = el.TryGetCurrentPattern(ValuePattern.Pattern, out vpObj);
-        bool isValueReadOnly = hasValuePattern && ((ValuePattern)vpObj).Current.IsReadOnly;
-        bool hasWritableValue = hasValuePattern && !isValueReadOnly;
-
-        // Ignore controls explicitly marked read-only (e.g. Chrome RootWebArea webpages or readonly textboxes).
+        bool isWritableInput = TryEvaluateEditable(
+          el, out ct, out isEditType, out hasWritableValue, out hasTextPattern, out isValueReadOnly,
+          out vpObj, out tpObj, out frameworkId, out className
+        );
         if (isValueReadOnly) {
           EmitIdle();
           return;
         }
+        if (!isWritableInput) {
+          // Walk up up to 4 ancestors for nested contenteditable web editors (e.g. YouTube comments).
+          AutomationElement walk = el;
+          for (int depth = 0; depth < 4; depth++) {
+            try { walk = TreeWalker.ControlViewWalker.GetParent(walk); } catch { walk = null; }
+            if (walk == null) break;
+            try { if (walk.Current.ProcessId != pid) break; } catch { break; }
+            string wClass = "";
+            string wAuto = "";
+            try { wClass = walk.Current.ClassName ?? ""; } catch { }
+            try { wAuto = walk.Current.AutomationId ?? ""; } catch { }
+            if (wClass == "Chrome_RenderWidgetHostHWND" || wAuto == "RootWebArea") break;
 
-        object tpObj = null;
-        bool hasTextPattern = el.TryGetCurrentPattern(TextPattern.Pattern, out tpObj);
-
-        bool isEditableDocument = false;
-        if (ct == ControlType.Document) {
-          if (hasWritableValue) {
-            isEditableDocument = true;
-          } else if (hasTextPattern) {
-            try {
-              object roAttr = ((TextPattern)tpObj).DocumentRange.GetAttributeValue(TextPattern.IsReadOnlyAttribute);
-              if (roAttr is bool) {
-                isEditableDocument = !((bool)roAttr);
-              } else if (roAttr == AutomationElement.NotSupported && el.Current.IsKeyboardFocusable) {
-                // Electron/Chromium editors (e.g., Monaco, Lexical, ProseMirror) often return NotSupported for IsReadOnlyAttribute.
-                // Exclude top-level browser render host container.
-                bool isTopWebContainer = className == "Chrome_RenderWidgetHostHWND" || autoId == "RootWebArea";
-                if (!isTopWebContainer) isEditableDocument = true;
-              }
-            } catch { }
+            ControlType wCt;
+            string wFw, wCn;
+            bool wEdit, wVal, wTxt, wRo;
+            object wVp, wTp;
+            if (TryEvaluateEditable(walk, out wCt, out wEdit, out wVal, out wTxt, out wRo, out wVp, out wTp, out wFw, out wCn)) {
+              el = walk;
+              ct = wCt;
+              isEditType = wEdit;
+              hasWritableValue = wVal;
+              hasTextPattern = wTxt;
+              vpObj = wVp;
+              tpObj = wTp;
+              frameworkId = wFw;
+              className = wCn;
+              isWritableInput = true;
+              break;
+            }
           }
         }
-
-        bool isEditType = ct == ControlType.Edit || isEditableDocument;
-        bool isWritableInput = isEditType || ((ct == ControlType.ComboBox || ct == ControlType.Custom) && hasWritableValue);
         if (!isWritableInput) {
           if (ShouldPreserveFocusOnSuggestionHover(el, ct, pid)) {
             lock (syncLock) {
@@ -187,6 +189,63 @@ namespace RemoteInputBridge {
       } catch {
         // Ignore transient COM / UIA race errors during rapid window switching
       }
+    }
+
+    static bool TryEvaluateEditable(
+      AutomationElement el,
+      out ControlType ct,
+      out bool isEditType,
+      out bool hasWritableValue,
+      out bool hasTextPattern,
+      out bool isValueReadOnly,
+      out object vpObj,
+      out object tpObj,
+      out string frameworkId,
+      out string className
+    ) {
+      ct = el.Current.ControlType;
+      frameworkId = "";
+      try { frameworkId = el.Current.FrameworkId ?? ""; } catch { }
+      className = "";
+      try { className = el.Current.ClassName ?? ""; } catch { }
+      string autoId = "";
+      try { autoId = el.Current.AutomationId ?? ""; } catch { }
+
+      vpObj = null;
+      bool hasValuePattern = el.TryGetCurrentPattern(ValuePattern.Pattern, out vpObj);
+      isValueReadOnly = hasValuePattern && ((ValuePattern)vpObj).Current.IsReadOnly;
+      hasWritableValue = hasValuePattern && !isValueReadOnly;
+      tpObj = null;
+      hasTextPattern = el.TryGetCurrentPattern(TextPattern.Pattern, out tpObj);
+      isEditType = false;
+      if (isValueReadOnly) return false;
+
+      bool isTopWebContainer = className == "Chrome_RenderWidgetHostHWND" || autoId == "RootWebArea";
+      if (ct == ControlType.Edit) {
+        isEditType = true;
+        return true;
+      }
+      if (ct == ControlType.Document || ((ct == ControlType.Custom || ct == ControlType.Group) && hasTextPattern)) {
+        if (hasWritableValue) {
+          isEditType = true;
+          return true;
+        }
+        if (hasTextPattern) {
+          try {
+            object roAttr = ((TextPattern)tpObj).DocumentRange.GetAttributeValue(TextPattern.IsReadOnlyAttribute);
+            if (roAttr is bool) {
+              if (!((bool)roAttr)) {
+                isEditType = true;
+                return true;
+              }
+            } else if (roAttr == AutomationElement.NotSupported && el.Current.IsKeyboardFocusable && !isTopWebContainer) {
+              isEditType = true;
+              return true;
+            }
+          } catch { }
+        }
+      }
+      return (ct == ControlType.ComboBox || ct == ControlType.Custom) && hasWritableValue;
     }
 
     bool ShouldPreserveFocusOnSuggestionHover(AutomationElement el, ControlType ct, int pid) {

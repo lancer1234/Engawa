@@ -990,19 +990,32 @@ namespace RemoteInputBridge {
       ThreadPool.QueueUserWorkItem(_ => {
         try {
           ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | SecurityProtocolType.Tls;
-          var req = (HttpWebRequest)WebRequest.Create("https://api.github.com/repos/lancer1234/Engawa/releases/latest");
-          req.UserAgent = "RemoteInputBridge/" + AppVersion;
-          req.Timeout = 5000;
-          using (var resp = (HttpWebResponse)req.GetResponse())
-          using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8)) {
-            string json = sr.ReadToEnd();
+          string json = null;
+          string[] apiUrls = new[] {
+            "https://api.github.com/repos/lancer1234/Engawa/releases/latest",
+            "https://api.github.com/repos/lancer1234/RemoteInputBridge/releases/latest"
+          };
+          foreach (string apiUrl in apiUrls) {
+            try {
+              var req = (HttpWebRequest)WebRequest.Create(apiUrl);
+              req.UserAgent = "Engawa/" + AppVersion;
+              req.Timeout = 5000;
+              using (var resp = (HttpWebResponse)req.GetResponse())
+              using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8)) {
+                json = sr.ReadToEnd();
+              }
+              if (!string.IsNullOrEmpty(json)) break;
+            } catch { }
+          }
+          if (string.IsNullOrEmpty(json)) throw new Exception("Unable to reach GitHub releases");
+          {
             string tag = ReadJsonStr(json, "tag_name");
             if (string.IsNullOrEmpty(tag)) return;
             string remoteVer = tag.TrimStart('v', 'V');
             Version vRemote, vLocal;
             if (Version.TryParse(remoteVer, out vRemote) && Version.TryParse(AppVersion, out vLocal) && vRemote > vLocal) {
               string pageUrl = "https://github.com/lancer1234/Engawa/releases/tag/" + tag;
-              string setupUrl = "https://github.com/lancer1234/Engawa/releases/download/" + tag + "/RemoteInputBridge-Setup.exe";
+              string setupUrl = FindSetupAssetUrl(json, tag);
               SafeUI(() => {
                 Log(L("發現新版本 " + tag + "：", "New version available (" + tag + "): ") + pageUrl);
                 if (userTriggered) {
@@ -1033,6 +1046,27 @@ namespace RemoteInputBridge {
           }
         }
       });
+    }
+
+    static string FindSetupAssetUrl(string releaseJson, string tag) {
+      if (!string.IsNullOrEmpty(releaseJson)) {
+        var urls = new List<string>();
+        var matches = System.Text.RegularExpressions.Regex.Matches(releaseJson, "\"browser_download_url\"\\s*:\\s*\"([^\"]+)\"");
+        for (int i = 0; i < matches.Count; i++) {
+          string u = matches[i].Groups[1].Value.Replace("\\/", "/");
+          if (u.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) urls.Add(u);
+        }
+        foreach (string u in urls) {
+          if (u.IndexOf("Engawa", StringComparison.OrdinalIgnoreCase) >= 0 &&
+              u.IndexOf("Setup", StringComparison.OrdinalIgnoreCase) >= 0) return u;
+        }
+        foreach (string u in urls) {
+          if (u.EndsWith("-Setup.exe", StringComparison.OrdinalIgnoreCase) ||
+              u.IndexOf("Setup", StringComparison.OrdinalIgnoreCase) >= 0) return u;
+        }
+        if (urls.Count > 0) return urls[0];
+      }
+      return "https://github.com/lancer1234/Engawa/releases/download/" + tag + "/RemoteInputBridge-Setup.exe";
     }
 
     void DownloadAndInstallUpdate(string tag, string setupUrl, string fallbackUrl) {
