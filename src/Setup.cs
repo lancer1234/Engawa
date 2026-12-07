@@ -17,7 +17,29 @@ public sealed class BridgeSetup : Form {
 
   static readonly bool IsZh = CultureInfo.CurrentUICulture.Name.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
   static readonly bool IsJa = CultureInfo.CurrentUICulture.Name.StartsWith("ja", StringComparison.OrdinalIgnoreCase);
-  static string L(string zh, string en) { return IsZh ? zh : en; }
+  static readonly System.Collections.Generic.Dictionary<string, string> JaMap = new System.Collections.Generic.Dictionary<string, string> {
+    { "Type or dictate on your phone and sync straight to Windows text fields and clipboard.", "iPhoneのキーボードや音声入力で、Windowsの入力欄やクリップボードへ低遅延同期します。" },
+    { "Start automatically when signing in to Windows (minimized to tray)", "Windows起動時に自動開始（タスクトレイに最小化）" },
+    { "Allow Windows Firewall (TCP 19845 + UDP 19846 LAN discovery)", "Windowsファイアウォールを自動許可（TCP 19845 + UDP 19846 自動検出）" },
+    { "Virtual Gamepad Driver (ViGEmBus already installed ✓)", "仮想ゲームパッドドライバ（ViGEmBus インストール済み ✓）" },
+    { "Install Virtual Gamepad Driver (ViGEmBus · Xbox 360 / PS4)", "仮想ゲームパッドドライバをインストール（ViGEmBus · Xbox 360 / PS4）" },
+    { "Install path: ", "インストール先：" },
+    { "Cancel", "キャンセル" },
+    { "Install & Run", "インストールして起動" },
+    { "Installing and configuring environment...", "インストールと環境設定を行っています…" },
+    { "Install failed: ", "インストール失敗：" },
+    { "Embedded app binary resource not found.", "内蔵アプリバイナリが見つかりませんでした。" },
+    { "Are you sure you want to uninstall RemoteInputBridge?", "縁側 (Engawa / RemoteInputBridge) をアンインストールしますか？" },
+    { "RemoteInputBridge has been uninstalled.", "縁側 (Engawa / RemoteInputBridge) をアンインストールしました。" }
+  };
+  static string L(string zh, string en) {
+    if (IsZh) return zh;
+    if (IsJa) {
+      string ja;
+      if (JaMap.TryGetValue(en, out ja)) return ja;
+    }
+    return en;
+  }
   static string L(string zh, string en, string ja) { return IsZh ? zh : (IsJa ? ja : en); }
 
   readonly CheckBox chkStartup = new CheckBox();

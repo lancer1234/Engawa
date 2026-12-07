@@ -39,7 +39,65 @@ namespace RemoteInputBridge {
 
     static readonly bool IsZh = CultureInfo.CurrentUICulture.Name.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
     static readonly bool IsJa = CultureInfo.CurrentUICulture.Name.StartsWith("ja", StringComparison.OrdinalIgnoreCase);
-    static string L(string zh, string en) { return IsZh ? zh : en; }
+    static readonly Dictionary<string, string> JaMap = new Dictionary<string, string> {
+      { "○ Waiting for phone...", "○ スマホの接続を待機中…" },
+      { "Focused: Click any text box on Windows to sync", "フォーカス中：Windowsの任意の入力欄をクリックすると同期します" },
+      { "Local URL (open in any mobile browser)", "ローカルURL（モバイルブラウザからも開けます）" },
+      { "Copy URL", "URLをコピー" },
+      { "Copied pairing URL to clipboard.", "接続URLをクリップボードにコピーしました。" },
+      { "Drag files or URLs here (or click the tray icon) to send to phone", "ファイルやURLをここにドラッグ（またはトレイアイコンをクリック）でスマホへ送信" },
+      { "Send File", "ファイル送信" },
+      { "Choose files to send", "スマホへ送信するファイルを選択" },
+      { "Refresh IP", "IPを更新" },
+      { "Updates", "更新を確認" },
+      { "More ▾", "詳細 ▾" },
+      { "Less ▴", "閉じる ▴" },
+      { "Test Push", "通知テスト" },
+      { "Reload APNs", "APNs再読込" },
+      { "Reset Token", "コード再生成" },
+      { "Show Window", "ウィンドウを表示" },
+      { "Send Active Webpage (Ctrl+Alt+S)", "現在のWebページを送信 (Ctrl+Alt+S)" },
+      { "Send File to Phone...", "ファイルをスマホへ送信…" },
+      { "Choose a file to send to your phone", "スマホへ送信するファイルを選択" },
+      { "Send Test Push", "APNsテスト通知を送信" },
+      { "Clear Clipboard History", "クリップボード履歴を消去" },
+      { "Cleared synced Windows clipboard history.", "同期済みのWindowsクリップボード履歴を消去しました。" },
+      { "Quit", "終了" },
+      { "Virtual Gamepad Driver (ViGEmBus): Installed (Xbox 360 / DualShock 4)", "仮想ゲームパッドドライバ (ViGEmBus)：インストール済み (Xbox 360 / DualShock 4)" },
+      { "Virtual Gamepad Driver (ViGEmBus): Not installed (keyboard fallback active)", "仮想ゲームパッドドライバ (ViGEmBus)：未インストール（キーボード代替モード）" },
+      { "Tip: Press Ctrl + Alt + P to send a wake notification to your paired iPhone.", "ヒント：Ctrl + Alt + P でペアリング済みiPhoneへ起動通知を送れます。" },
+      { "New item from PC", "PCからの新しい共有" },
+      { "Background share push failed: ", "バックグラウンド送信通知に失敗：" },
+      { "File from PC", "PCからファイルを受信" },
+      { "Link from PC", "PCからリンクを受信" },
+      { "Tap to view & save", "タップして表示・保存" },
+      { "Focused: {0} · {1} ({2} chars)", "フォーカス中：{0} · {1}（{2}文字）" },
+      { "Focused text field: None", "フォーカス中の入力欄：なし" },
+      { "Text Field", "入力欄" },
+      { "Waiting for PC text field", "PCの入力欄を待機中" },
+      { "Push Relay Ready", "Push Relay 準備完了" },
+      { "Local APNs Ready", "ローカル APNs 準備完了" },
+      { "APNs Not Configured", "APNs 未設定" },
+      { "No DeviceToken", "DeviceToken なし" },
+      { "No LiveActivity", "LiveActivity なし" },
+      { "Download complete. Restarting to apply update...", "ダウンロード完了。再起動して更新を適用します…" },
+      { "Push failed: APNs is not configured.", "通知失敗：APNs が未設定です。" },
+      { "Push failed: No DeviceToken yet. Connect your iPhone app once first.", "通知失敗：DeviceToken 未登録です。先にiPhoneアプリで一度接続してください。" },
+      { "Tap to type: ", "タップして入力：" },
+      { "Test push succeeded! Tap to open the sync editor.", "テスト通知に成功しました！タップして入力画面を開きます。" },
+      { "Sent APNs wake notification!", "APNs テスト通知を送信しました！" },
+      { "Note: Firewall rule not detected. If phone cannot connect, run as Administrator:", "注意：ファイアウォール規則が見つかりません。接続できない場合は管理者として実行してください：" },
+      { "Sent webpage to phone: ", "Webページをスマホへ送信しました：" },
+      { "No active browser URL detected. Focus Chrome / Edge and press Ctrl+Alt+S.", "ブラウザのURLを検出できませんでした。Chrome / Edge にフォーカスして Ctrl+Alt+S を押してください。" }
+    };
+    static string L(string zh, string en) {
+      if (IsZh) return zh;
+      if (IsJa) {
+        string ja;
+        if (JaMap.TryGetValue(en, out ja)) return ja;
+      }
+      return en;
+    }
     static string L(string zh, string en, string ja) { return IsZh ? zh : (IsJa ? ja : en); }
 
     string pairingToken;
@@ -1358,6 +1416,7 @@ namespace RemoteInputBridge {
       if (dropZone == null || dropZone.IsDisposed) {
         dropZone = new DropZoneForm(
           IsZh,
+          IsJa,
           target => ShareTargetToPhone(target),
           () => { Show(); WindowState = FormWindowState.Normal; Activate(); }
         );
@@ -1378,14 +1437,18 @@ namespace RemoteInputBridge {
 
       readonly Panel dropBox = new Panel();
       readonly bool isZh;
+      readonly bool isJa;
       bool dragActive;
       bool sentOk;
       string sentLabel = "";
       Point dragStart;
       bool draggingWin;
 
-      public DropZoneForm(bool isZh, Action<string> onDropTarget, Action onOpenMain) {
+      string DL(string zh, string en, string ja) { return isZh ? zh : (isJa ? ja : en); }
+
+      public DropZoneForm(bool isZh, bool isJa, Action<string> onDropTarget, Action onOpenMain) {
         this.isZh = isZh;
+        this.isJa = isJa;
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
         TopMost = true;
@@ -1394,7 +1457,7 @@ namespace RemoteInputBridge {
         ClientSize = new Size(328, 248);
         BackColor = Color.FromArgb(20, 22, 28);
         ForeColor = Color.FromArgb(242, 244, 248);
-        Font = new Font(isZh ? "Microsoft JhengHei UI" : "Segoe UI", 9f);
+        Font = new Font(isZh ? "Microsoft JhengHei UI" : (isJa ? "Yu Gothic UI" : "Segoe UI"), 9f);
 
         Load += delegate {
           try {
@@ -1412,7 +1475,7 @@ namespace RemoteInputBridge {
         MouseUp += delegate { draggingWin = false; };
 
         var lblTitle = new Label {
-          Text = isZh ? "傳送到手機" : "Send to Phone",
+          Text = DL("傳送到手機", "Send to Phone", "スマホへ送信"),
           Font = new Font(Font.FontFamily, 10f, FontStyle.Bold),
           ForeColor = Color.FromArgb(236, 238, 245),
           Location = new Point(32, 14),
@@ -1475,11 +1538,11 @@ namespace RemoteInputBridge {
           }
 
           string mainTxt = sentOk
-            ? (isZh ? "已傳送到手機" : "Sent to Phone")
-            : (dragActive ? (isZh ? "放開即可立即傳送" : "Release to send") : (isZh ? "拖曳檔案或網址到這裡" : "Drop file or URL here"));
+            ? DL("已傳送到手機", "Sent to Phone", "スマホへ送信しました")
+            : (dragActive ? DL("放開即可立即傳送", "Release to send", "ドロップして送信") : DL("拖曳檔案或網址到這裡", "Drop file or URL here", "ファイルやURLをここにドロップ"));
           string subTxt = sentOk
             ? sentLabel
-            : (isZh ? "支援照片、影片、文件 · 點擊亦可選檔" : "Photos, videos, docs · or click to browse");
+            : DL("支援照片、影片、文件 · 點擊亦可選檔", "Photos, videos, docs · or click to browse", "写真・動画・書類に対応 · クリックで選択");
 
           using (var fMain = new Font(Font.FontFamily, 9.8f, FontStyle.Bold))
           using (var fSub = new Font(Font.FontFamily, 8.2f)) {
@@ -1501,7 +1564,9 @@ namespace RemoteInputBridge {
           if (files != null && files.Length > 1) {
             label = isZh
               ? string.Format("共 {0} 個檔案（{1} 等）", files.Length, Path.GetFileName(files[0]))
-              : string.Format("{0} files ({1}...)", files.Length, Path.GetFileName(files[0]));
+              : (isJa
+                ? string.Format("{0} 件のファイル（{1} ほか）", files.Length, Path.GetFileName(files[0]))
+                : string.Format("{0} files ({1}...)", files.Length, Path.GetFileName(files[0])));
           } else {
             string raw = (files != null && files.Length == 1) ? files[0] : (singleText ?? "");
             label = File.Exists(raw) ? Path.GetFileName(raw) : raw;
@@ -1515,7 +1580,7 @@ namespace RemoteInputBridge {
         };
 
         Action pickAndSend = delegate {
-          using (var dlg = new OpenFileDialog { Title = isZh ? "選擇要傳送到手機的檔案" : "Choose files to send", Multiselect = true }) {
+          using (var dlg = new OpenFileDialog { Title = DL("選擇要傳送到手機的檔案", "Choose files to send", "スマホへ送信するファイルを選択"), Multiselect = true }) {
             if (dlg.ShowDialog() == DialogResult.OK && dlg.FileNames.Length > 0) {
               foreach (var f in dlg.FileNames) onDropTarget(f);
               markSentItems(dlg.FileNames, null);

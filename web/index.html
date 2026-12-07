@@ -154,7 +154,9 @@ const appName = document.getElementById("appName");
 const fieldName = document.getElementById("fieldName");
 const editor = document.getElementById("editor");
 const clipList = document.getElementById("clipList");
-const isZh = (navigator.language || "").toLowerCase().startsWith("zh");
+const navLang = (navigator.language || "").toLowerCase();
+const isZh = navLang.startsWith("zh");
+const isJa = navLang.startsWith("ja");
 const T = isZh ? {
   title: "Engawa · 電腦同步輸入",
   connecting: "連線中…",
@@ -173,6 +175,24 @@ const T = isZh ? {
   copy: "複製",
   copied: "已複製 ✓",
   defaultField: "文字輸入框"
+} : (isJa ? {
+  title: "縁側 (Engawa) · ワイヤレス同期入力",
+  connecting: "接続中…",
+  connected: "Windows に接続済み",
+  reconnecting: "切断されました・再接続中…",
+  tabInput: "同期入力",
+  tabClip: "クリップボード",
+  tabPro: "Pro 機能",
+  waitApp: "PCの入力欄を待機中",
+  waitField: "Windowsの任意の入力欄をクリックしてください",
+  noFocusApp: "入力欄が選択されていません",
+  placeholder: "Windowsの入力欄をクリックするとリアルタイム入力できます…",
+  clear: "クリア",
+  enter: "Enter を送信",
+  clipEmpty: "Windowsでコピーしたテキストがここに表示されます",
+  copy: "コピー",
+  copied: "コピー済み ✓",
+  defaultField: "入力欄"
 } : {
   title: "Engawa · Wireless Sync",
   connecting: "Connecting…",
@@ -191,7 +211,7 @@ const T = isZh ? {
   copy: "Copy",
   copied: "Copied ✓",
   defaultField: "Text Field"
-};
+});
 document.title = T.title;
 connText.textContent = T.connecting;
 document.querySelector('[data-tab="input"]').textContent = T.tabInput;
@@ -257,6 +277,30 @@ document.getElementById("proWrap").innerHTML = isZh ? `
     <div class="pro-card-desc">不用每次掃 QR Code，支援 iPhone 動作按鈕與 Windows 端 Ctrl + Alt + P 推播喚醒。</div>
   </div>
   <a class="pro-cta" href="https://apps.apple.com/app/remoteinput/id6843201241" target="_blank" rel="noreferrer">前往 App Store 免費下載（Pro 7 天試用）↗</a>
+` : (isJa ? `
+  <div class="pro-top">
+    <div class="di-pill">
+      <div class="di-left"><span class="di-dot"></span><span>Chrome · 検索バー</span></div>
+      <div class="di-right">タップして入力</div>
+    </div>
+    <h3 class="pro-h">iPhone を Windows の万能ワイヤレスリモコンに</h3>
+    <p class="pro-p">Web版はずっと無料で入力・クリップボード同期に対応。iOSネイティブアプリ（買い切り・広告なし）なら複数ファイル直転送、無劣化スクショ同期、Dynamic Island、メディア操作、ゲームパッド、トラックパッドもすべて手元で完結。</p>
+  </div>
+  <div class="pro-card">
+    <div class="pro-card-head">
+      <span class="pro-ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg></span>
+      <span>複数ファイル直転送 &amp; 高画質スクショ同期</span>
+    </div>
+    <div class="pro-card-desc">Windowsからドラッグ＆ドロップや右クリックで複数ファイルを無劣化転送。コピーしたPCスクリーンショットも原画のまま自動同期し、写真アプリへワンタップ保存。</div>
+  </div>
+  <div class="pro-card">
+    <div class="pro-card-head">
+      <span class="pro-ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="12" rx="4"/><line x1="6" y1="12" x2="10" y2="12"/><line x1="8" y1="10" x2="8" y2="14"/><circle cx="16" cy="11" r="1"/><circle cx="18" cy="13" r="1"/></svg></span>
+      <span>Xbox / PS4 仮想ゲームパッド＆トラックパッド</span>
+    </div>
+    <div class="pro-card-desc">Steamネイティブ認識のフルサイズコントローラーと、滑らかなマルチタッチ・プレゼン操作に対応。</div>
+  </div>
+  <a class="pro-cta" href="https://apps.apple.com/app/remoteinput/id6843201241" target="_blank" rel="noreferrer">App Store で無料ダウンロード（Pro 7日間無料試用）↗</a>
 ` : `
   <div class="pro-top">
     <div class="di-pill">
@@ -311,7 +355,7 @@ document.getElementById("proWrap").innerHTML = isZh ? `
     <div class="pro-card-desc">Instant LAN discovery without re-scanning QR codes, Action Button support, and Ctrl + Alt + P wake push.</div>
   </div>
   <a class="pro-cta" href="https://apps.apple.com/app/remoteinput/id6843201241" target="_blank" rel="noreferrer">Download Free on App Store (7-Day Pro Trial) ↗</a>
-`;
+`);
 
 const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 if (isIOS) {
