@@ -990,7 +990,7 @@ namespace RemoteInputBridge {
       ThreadPool.QueueUserWorkItem(_ => {
         try {
           ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | SecurityProtocolType.Tls;
-          var req = (HttpWebRequest)WebRequest.Create("https://api.github.com/repos/lancer1234/RemoteInputBridge/releases/latest");
+          var req = (HttpWebRequest)WebRequest.Create("https://api.github.com/repos/lancer1234/Engawa/releases/latest");
           req.UserAgent = "RemoteInputBridge/" + AppVersion;
           req.Timeout = 5000;
           using (var resp = (HttpWebResponse)req.GetResponse())
@@ -1001,8 +1001,8 @@ namespace RemoteInputBridge {
             string remoteVer = tag.TrimStart('v', 'V');
             Version vRemote, vLocal;
             if (Version.TryParse(remoteVer, out vRemote) && Version.TryParse(AppVersion, out vLocal) && vRemote > vLocal) {
-              string pageUrl = "https://github.com/lancer1234/RemoteInputBridge/releases/tag/" + tag;
-              string setupUrl = "https://github.com/lancer1234/RemoteInputBridge/releases/download/" + tag + "/RemoteInputBridge-Setup.exe";
+              string pageUrl = "https://github.com/lancer1234/Engawa/releases/tag/" + tag;
+              string setupUrl = "https://github.com/lancer1234/Engawa/releases/download/" + tag + "/RemoteInputBridge-Setup.exe";
               SafeUI(() => {
                 Log(L("發現新版本 " + tag + "：", "New version available (" + tag + "): ") + pageUrl);
                 if (userTriggered) {

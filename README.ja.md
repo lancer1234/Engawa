@@ -9,7 +9,7 @@
 
 同じローカルWi-Fiにつなぐだけで、WindowsからiPhoneへの無劣化ファイル＆4Kスクリーンショット転送、リアルタイム入力・音声入力、マルチタッチトラックパッド、メディアリモコン、Xbox / PS4 仮想ゲームパッド、さらに iPhone Duo 向けヒンジ最適化2画面操作までひとつに完結。クラウド不要・広告なし・サブスクなし。
 
-**[App Store で入手](https://apps.apple.com/app/remoteinput/id6843201241)** · **[Windows版をダウンロード](https://github.com/lancer1234/RemoteInputBridge/releases/latest)** · [公式サイト](https://makotolab.tw/projects/engawa/?lang=ja) · [プライバシーポリシー](https://makotolab.tw/privacy/)
+**[App Store で入手](https://apps.apple.com/app/remoteinput/id6843201241)** · **[Windows版をダウンロード](https://github.com/lancer1234/Engawa/releases/latest)** · [公式サイト](https://makotolab.tw/projects/engawa/?lang=ja) · [プライバシーポリシー](https://makotolab.tw/privacy/)
 
 <p align="center">
   <img src="docs/screenshots/ja/hero-showcase.jpg" alt="縁側 - Engawa 概要" width="100%" />
@@ -56,7 +56,7 @@
 
 ## クイックスタート（Windows 10 / 11）
 
-1. [Releases](https://github.com/lancer1234/RemoteInputBridge/releases/latest) から **`RemoteInputBridge-Setup.exe`** をダウンロードして実行（自動起動・ファイアウォール・`ViGEmBus` 仮想ゲームパッドドライバを自動設定）。
+1. [Releases](https://github.com/lancer1234/Engawa/releases/latest) から **`RemoteInputBridge-Setup.exe`** をダウンロードして実行（自動起動・ファイアウォール・`ViGEmBus` 仮想ゲームパッドドライバを自動設定）。
 2. 同じWi-Fi上のiPhoneで [App Store](https://apps.apple.com/app/remoteinput/id6843201241) から **縁側 - Engawa** をインストール。
 3. アプリの自動検出、または **iPhone / Android の標準カメラ**でWindows画面のQRコードをスキャンして接続完了。
 

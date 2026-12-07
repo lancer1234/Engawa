@@ -9,7 +9,7 @@
 
 在同一個 Wi-Fi 下，將 Windows 檔案與無損截圖直接傳到 iPhone，並順手接管鍵盤、多指觸控板、多媒體遙控、Xbox / PS4 遊戲手把與 iPhone Duo 轉軸雙螢幕。完整支援繁體中文、English 與日本語（縁側）。
 
-**[App Store 下載 iOS 版](https://apps.apple.com/app/remoteinput/id6843201241)** · **[下載 Windows 版](https://github.com/lancer1234/RemoteInputBridge/releases/latest)** · [官方介紹頁](https://makotolab.tw/projects/engawa/) · [隱私權政策](https://makotolab.tw/privacy/)
+**[App Store 下載 iOS 版](https://apps.apple.com/app/remoteinput/id6843201241)** · **[下載 Windows 版](https://github.com/lancer1234/Engawa/releases/latest)** · [官方介紹頁](https://makotolab.tw/projects/engawa/) · [隱私權政策](https://makotolab.tw/privacy/)
 
 <p align="center">
   <img src="docs/screenshots/zh/hero-showcase.jpg" alt="Engawa 總覽" width="100%" />
@@ -56,7 +56,7 @@
 
 ## 快速開始（Windows 10 / 11）
 
-1. 前往 [Releases](https://github.com/lancer1234/RemoteInputBridge/releases/latest) 下載並執行 **`RemoteInputBridge-Setup.exe`**（自動設定開機自啟、防火牆與 `ViGEmBus` 虛擬手把驅動）。
+1. 前往 [Releases](https://github.com/lancer1234/Engawa/releases/latest) 下載並執行 **`RemoteInputBridge-Setup.exe`**（自動設定開機自啟、防火牆與 `ViGEmBus` 虛擬手把驅動）。
 2. 在 iPhone 前往 [App Store](https://apps.apple.com/app/remoteinput/id6843201241) 下載 **Engawa**，並連上同一個 Wi-Fi。
 3. 開啟 App 自動探索配對，或直接用 **iPhone / Android 原生相機**掃描 Windows 視窗 QR Code 即可連線。
 

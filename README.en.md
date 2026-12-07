@@ -9,7 +9,7 @@
 
 Over your local Wi-Fi, Engawa turns your iPhone into a live keyboard, lossless file & 4K screenshot channel, media remote, wireless multi-touch trackpad, and Xbox 360 / PS4 console gamepad for Windows—completely peer-to-peer, with zero cloud storage, ads, or subscriptions. Fully localized in Traditional Chinese, English, and Japanese.
 
-**[Download on App Store](https://apps.apple.com/app/remoteinput/id6843201241)** · **[Download for Windows](https://github.com/lancer1234/RemoteInputBridge/releases/latest)** · [Official Page](https://makotolab.tw/projects/engawa/?lang=en) · [Privacy Policy](https://makotolab.tw/privacy/)
+**[Download on App Store](https://apps.apple.com/app/remoteinput/id6843201241)** · **[Download for Windows](https://github.com/lancer1234/Engawa/releases/latest)** · [Official Page](https://makotolab.tw/projects/engawa/?lang=en) · [Privacy Policy](https://makotolab.tw/privacy/)
 
 <p align="center">
   <img src="docs/screenshots/en/hero-showcase.jpg" alt="Engawa Overview" width="100%" />
@@ -56,7 +56,7 @@ Over your local Wi-Fi, Engawa turns your iPhone into a live keyboard, lossless f
 
 ## Quick Start (Windows 10 / 11)
 
-1. Download and run **`RemoteInputBridge-Setup.exe`** from [Releases](https://github.com/lancer1234/RemoteInputBridge/releases/latest) (auto-configures startup, Windows Firewall, and the `ViGEmBus` virtual gamepad driver).
+1. Download and run **`RemoteInputBridge-Setup.exe`** from [Releases](https://github.com/lancer1234/Engawa/releases/latest) (auto-configures startup, Windows Firewall, and the `ViGEmBus` virtual gamepad driver).
 2. Install **Engawa** from the [App Store](https://apps.apple.com/app/remoteinput/id6843201241) on the same Wi-Fi network.
 3. Open Engawa for automatic LAN discovery, or scan the QR code on Windows directly with your **iPhone or Android camera**.
 

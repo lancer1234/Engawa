@@ -215,7 +215,7 @@ public sealed class BridgeSetup : Form {
         uk.SetValue("DisplayVersion", "1.5.0");
         uk.SetValue("Publisher", "MAKOTO LAB");
         uk.SetValue("InstallLocation", InstallDir);
-        uk.SetValue("URLInfoAbout", "https://github.com/lancer1234/RemoteInputBridge");
+        uk.SetValue("URLInfoAbout", "https://github.com/lancer1234/Engawa");
         uk.SetValue("UninstallString", "\"" + SetupCopyPath + "\" --uninstall");
         uk.SetValue("NoModify", 1, RegistryValueKind.DWord);
         uk.SetValue("NoRepair", 1, RegistryValueKind.DWord);
