@@ -9,14 +9,16 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-[assembly: AssemblyTitle("RemoteInputBridge Setup")]
-[assembly: AssemblyVersion("1.4.9.0")]
+[assembly: AssemblyTitle("Engawa Setup")]
+[assembly: AssemblyVersion("1.5.0.0")]
 
 public sealed class BridgeSetup : Form {
   [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
 
   static readonly bool IsZh = CultureInfo.CurrentUICulture.Name.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+  static readonly bool IsJa = CultureInfo.CurrentUICulture.Name.StartsWith("ja", StringComparison.OrdinalIgnoreCase);
   static string L(string zh, string en) { return IsZh ? zh : en; }
+  static string L(string zh, string en, string ja) { return IsZh ? zh : (IsJa ? ja : en); }
 
   readonly CheckBox chkStartup = new CheckBox();
   readonly CheckBox chkFirewall = new CheckBox();
@@ -42,8 +44,8 @@ public sealed class BridgeSetup : Form {
   const string UninstallRegPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\RemoteInputBridge";
 
   public BridgeSetup() {
-    string uiFontName = IsZh ? "Microsoft JhengHei UI" : "Segoe UI";
-    Text = L("RemoteInputBridge · 安裝精靈", "RemoteInputBridge · Setup");
+    string uiFontName = IsZh ? "Microsoft JhengHei UI" : (IsJa ? "Yu Gothic UI" : "Segoe UI");
+    Text = L("Engawa · 安裝精靈", "Engawa · Setup", "縁側 (Engawa) · セットアップ");
     ClientSize = new Size(480, 362);
     StartPosition = FormStartPosition.CenterScreen;
     FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -53,7 +55,7 @@ public sealed class BridgeSetup : Form {
     Font = new Font(uiFontName, 9.5f);
 
     Controls.Add(new Label {
-      Text = "RemoteInputBridge",
+      Text = L("Engawa", "Engawa", "縁側 · Engawa"),
       Font = new Font(uiFontName, 18f, FontStyle.Bold),
       Location = new Point(26, 22), AutoSize = true
     });
@@ -91,7 +93,7 @@ public sealed class BridgeSetup : Form {
 
     lblStatus.SetBounds(28, 260, 424, 24);
     lblStatus.ForeColor = Color.FromArgb(140, 210, 160);
-    lblStatus.Text = L("準備安裝 v1.4.9（支援 Windows 10 / 11 x64）", "Ready to install v1.4.9 (Windows 10 / 11 x64)");
+    lblStatus.Text = L("準備安裝 v1.5.0（支援 Windows 10 / 11 x64）", "Ready to install v1.5.0 (Windows 10 / 11 x64)", "v1.5.0 をインストールする準備ができました (Windows 10 / 11 x64)");
     Controls.Add(lblStatus);
 
     btnCancel.Text = L("取消", "Cancel");
@@ -135,7 +137,7 @@ public sealed class BridgeSetup : Form {
       bool doVigem = chkVigem.Checked && !IsVigemInstalled();
       await Task.Run(() => PerformInstall(doStartup, doFirewall, doVigem));
       lblStatus.ForeColor = Color.FromArgb(140, 210, 160);
-      lblStatus.Text = L("安裝完成！已為您啟動 RemoteInputBridge。", "Installed! RemoteInputBridge is now running.");
+      lblStatus.Text = L("安裝完成！已為您啟動 Engawa。", "Installed! Engawa is now running.", "インストール完了！縁側 (Engawa) を起動しました。");
       await Task.Delay(350);
       busy = false;
       Close();
@@ -187,8 +189,8 @@ public sealed class BridgeSetup : Form {
 
     using (var uk = Registry.CurrentUser.CreateSubKey(UninstallRegPath)) {
       if (uk != null) {
-        uk.SetValue("DisplayName", "RemoteInputBridge — MAKOTO LAB");
-        uk.SetValue("DisplayVersion", "1.4.9");
+        uk.SetValue("DisplayName", "Engawa (RemoteInputBridge) — MAKOTO LAB");
+        uk.SetValue("DisplayVersion", "1.5.0");
         uk.SetValue("Publisher", "MAKOTO LAB");
         uk.SetValue("InstallLocation", InstallDir);
         uk.SetValue("URLInfoAbout", "https://github.com/lancer1234/RemoteInputBridge");
@@ -238,7 +240,7 @@ public sealed class BridgeSetup : Form {
     try {
       using (var k = Registry.CurrentUser.CreateSubKey(ShellMenuRegPath)) {
         if (k != null) {
-          k.SetValue("", L("RemoteInputBridge：傳送至手機", "RemoteInputBridge: Send to Phone"));
+          k.SetValue("", L("Engawa：傳送至手機", "Engawa: Send to Phone", "縁側 (Engawa)：スマホへ送信"));
           k.SetValue("Icon", "\"" + ExePath + "\",0");
         }
       }

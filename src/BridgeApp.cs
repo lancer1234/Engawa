@@ -31,14 +31,16 @@ namespace RemoteInputBridge {
     [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
 
     const int Port = 19845;
-    const string AppVersion = "1.4.9";
+    const string AppVersion = "1.5.0";
     const int PushHotkeyId = 0x5249;
     const int ShareUrlHotkeyId = 0x524A;
     const int WM_CLIPBOARDUPDATE = 0x031D;
     const int MaxClipboardItems = 20;
 
     static readonly bool IsZh = CultureInfo.CurrentUICulture.Name.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+    static readonly bool IsJa = CultureInfo.CurrentUICulture.Name.StartsWith("ja", StringComparison.OrdinalIgnoreCase);
     static string L(string zh, string en) { return IsZh ? zh : en; }
+    static string L(string zh, string en, string ja) { return IsZh ? zh : (IsJa ? ja : en); }
 
     string pairingToken;
     readonly UiaWatcher uia = new UiaWatcher();
@@ -112,8 +114,8 @@ namespace RemoteInputBridge {
       this.initialSendTarget = initialSendTarget;
       LoadState();
 
-      string uiFontName = IsZh ? "Microsoft JhengHei UI" : "Segoe UI";
-      Text = L("RemoteInputBridge · 手機無線輸入與傳檔", "RemoteInputBridge · Wireless Input & Share");
+      string uiFontName = IsZh ? "Microsoft JhengHei UI" : (IsJa ? "Yu Gothic UI" : "Segoe UI");
+      Text = L("Engawa · 手機無線輸入與傳檔", "Engawa · Wireless Input & Share", "縁側 (Engawa) · ワイヤレス入力＆ファイル共有");
       ClientSize = new Size(620, 316);
       FormBorderStyle = FormBorderStyle.FixedSingle;
       MaximizeBox = false;
@@ -152,12 +154,12 @@ namespace RemoteInputBridge {
       liveActivityDebounceTimer = new System.Threading.Timer(_ => FlushLiveActivityUpdate(), null, Timeout.Infinite, Timeout.Infinite);
 
       Controls.Add(new Label {
-        Text = "RemoteInputBridge",
+        Text = L("Engawa", "Engawa", "縁側 · Engawa"),
         Font = new Font(uiFontName, 16f, FontStyle.Bold),
         Location = new Point(26, 20), AutoSize = true
       });
       Controls.Add(new Label {
-        Text = L("用手機打字、同步剪貼簿與互傳檔案，全部只在你的 Wi-Fi 內進行", "Type from phone, sync clipboard & share files over local Wi-Fi"),
+        Text = L("用手機打字、同步剪貼簿與互傳檔案，全部只在你的 Wi-Fi 內進行", "Type from phone, sync clipboard & share files over local Wi-Fi", "iPhoneから入力・クリップボード同期・ファイル送信をローカルWi-Fiで完結"),
         Font = new Font(uiFontName, 8.8f),
         ForeColor = Color.FromArgb(148, 152, 168),
         Location = new Point(28, 52), AutoSize = true
@@ -251,7 +253,7 @@ namespace RemoteInputBridge {
       Controls.Add(qrPad);
 
       var lblQrHint = new Label {
-        Text = L("手機相機或 App 掃描連線", "Scan with Camera or App"),
+        Text = L("用 iPhone 相機掃描即可配對連線", "Scan with iPhone Camera to pair", "iPhoneのカメラでスキャンして接続"),
         Bounds = new Rectangle(414, 258, 180, 18),
         TextAlign = ContentAlignment.TopCenter,
         ForeColor = Color.FromArgb(150, 154, 170),
@@ -260,7 +262,7 @@ namespace RemoteInputBridge {
       Controls.Add(lblQrHint);
 
       var lnkAppStore = new LinkLabel {
-        Text = L("App Store 下載 iOS 版 ↗", "Download iOS App ↗"),
+        Text = L("App Store 下載 iOS 版 ↗", "Download iOS App ↗", "App Store で iOS 版を入手 ↗"),
         Bounds = new Rectangle(414, 278, 180, 20),
         TextAlign = ContentAlignment.TopCenter,
         LinkColor = Color.FromArgb(100, 175, 255),
@@ -307,7 +309,7 @@ namespace RemoteInputBridge {
       try { appIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
       if (appIcon != null) Icon = appIcon;
 
-      tray.Text = "RemoteInputBridge";
+      tray.Text = L("Engawa", "Engawa", "縁側 (Engawa)");
       tray.Icon = appIcon ?? SystemIcons.Application;
       tray.Visible = true;
       tray.MouseClick += delegate(object s, MouseEventArgs e) {
@@ -893,9 +895,16 @@ namespace RemoteInputBridge {
     void UpdateConnectionUi() {
       string lanIp = GetLocalIPv4();
       string localUrl = string.Format("http://{0}:{1}/?token={2}", lanIp, Port, pairingToken);
+      // Apple Universal Link QR code: native iPhone Camera opens Engawa directly if installed,
+      // or opens https://makotolab.tw/pair (client-side hash fragment only; IP & token never leave the device)
+      // with App Store link + local browser fallback.
+      string universalPairUrl = string.Format(
+        "https://makotolab.tw/pair#host={0}&port={1}&token={2}",
+        Uri.EscapeDataString(lanIp), Port, Uri.EscapeDataString(pairingToken)
+      );
       txtUrl.Text = localUrl;
       var old = picQr.Image;
-      picQr.Image = QrEncoder.RenderBitmap(localUrl, 6, 4);
+      picQr.Image = QrEncoder.RenderBitmap(universalPairUrl, 6, 4);
       if (old != null) old.Dispose();
       EnsureUiaWired();
     }

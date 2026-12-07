@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="apple-itunes-app" content="app-id=6843201241">
-<title>RemoteInputBridge · 電腦同步輸入</title>
+<title>Engawa · 電腦同步輸入</title>
 <style>
 * { box-sizing: border-box; }
 html, body {
@@ -121,7 +121,7 @@ button:active { opacity: .8; }
 <body>
 <header>
   <div class="badge"><span id="dot" class="dot"></span><span id="connText">連線中…</span></div>
-  <span style="font-size:12px;color:#8e8e9a">RemoteInput</span>
+  <span style="font-size:12px;color:#8e8e9a">Engawa</span>
 </header>
 <div class="tabs">
   <div class="tab active" data-tab="input">同步輸入</div>
@@ -156,7 +156,7 @@ const editor = document.getElementById("editor");
 const clipList = document.getElementById("clipList");
 const isZh = (navigator.language || "").toLowerCase().startsWith("zh");
 const T = isZh ? {
-  title: "RemoteInputBridge · 電腦同步輸入",
+  title: "Engawa · 電腦同步輸入",
   connecting: "連線中…",
   connected: "已連線至 Windows",
   reconnecting: "已斷線，重連中…",
@@ -174,7 +174,7 @@ const T = isZh ? {
   copied: "已複製 ✓",
   defaultField: "文字輸入框"
 } : {
-  title: "RemoteInputBridge · Wireless Sync",
+  title: "Engawa · Wireless Sync",
   connecting: "Connecting…",
   connected: "Connected to Windows",
   reconnecting: "Disconnected, reconnecting…",
