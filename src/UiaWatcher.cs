@@ -53,6 +53,7 @@ namespace RemoteInputBridge {
     System.Threading.Timer debounceTimer;
     System.Threading.Timer pollTimer;
     volatile bool hasClients;
+    int pollSkipCounter;
     bool disposed;
 
     public event Action<FocusFieldInfo> FocusChanged;
@@ -75,7 +76,7 @@ namespace RemoteInputBridge {
 
     public void Start() {
       Automation.AddAutomationFocusChangedEventHandler(handler);
-      pollTimer = new System.Threading.Timer(_ => PollCurrentElementText(), null, 800, 750);
+      pollTimer = new System.Threading.Timer(_ => PollCurrentElementText(), null, 500, 350);
     }
 
     void OnAutomationFocusChanged(object sender, AutomationFocusChangedEventArgs e) {
@@ -320,13 +321,17 @@ namespace RemoteInputBridge {
       }
     }
 
+    static bool EndsWithBopomofo(string s) {
+      if (string.IsNullOrEmpty(s)) return false;
+      char c = s[s.Length - 1];
+      return (c >= '\u3105' && c <= '\u312F') || c == '\u02C7' || c == '\u02CA' || c == '\u02CB' || c == '\u02D9';
+    }
+
     void PollCurrentElementText() {
       if (disposed || !hasClients) return;
       lock (applySignalLock) {
         if (workerRunning || hasPendingUpdate) return;
       }
-      long sinceApplyTicks = DateTime.UtcNow.Ticks - Interlocked.Read(ref lastRemoteApplyTicks);
-      if (sinceApplyTicks < TimeSpan.FromMilliseconds(2500).Ticks) return;
 
       AutomationElement el;
       string sid, prev, appName, fieldName;
@@ -345,6 +350,14 @@ namespace RemoteInputBridge {
         hwnd = currentHwnd;
       }
       if (el == null || string.IsNullOrEmpty(sid)) return;
+
+      bool isWebView2 = appName.Equals("msedgewebview2", StringComparison.OrdinalIgnoreCase) ||
+                        appName.Equals("ApplicationFrameHost", StringComparison.OrdinalIgnoreCase);
+      if (isWebView2 && (Interlocked.Increment(ref pollSkipCounter) & 1) != 0) return;
+
+      long sinceApplyTicks = DateTime.UtcNow.Ticks - Interlocked.Read(ref lastRemoteApplyTicks);
+      int cooldownMs = EndsWithBopomofo(prev) ? 3500 : 1500;
+      if (sinceApplyTicks < TimeSpan.FromMilliseconds(cooldownMs).Ticks) return;
 
       try {
         string text = null;
@@ -379,10 +392,10 @@ namespace RemoteInputBridge {
         lock (applySignalLock) {
           if (workerRunning || hasPendingUpdate) return;
         }
-        if ((DateTime.UtcNow.Ticks - Interlocked.Read(ref lastRemoteApplyTicks)) < TimeSpan.FromMilliseconds(1800).Ticks) return;
-
-        // Require 2 consecutive matching reads so transient DOM/UIA glitches don't overwrite phone text.
-        if (!string.Equals(text, lastPollCandidate, StringComparison.Ordinal)) {
+        // Require 2 consecutive matching reads for TextPattern or right after remote apply;
+        // native ValuePattern during PC typing syncs immediately on first read (~350ms).
+        bool fastValueSync = hasVal && !readFromTextPattern && sinceApplyTicks > TimeSpan.FromMilliseconds(2200).Ticks;
+        if (!fastValueSync && !string.Equals(text, lastPollCandidate, StringComparison.Ordinal)) {
           lastPollCandidate = text;
           pollCandidateCount = 1;
           return;
@@ -527,18 +540,18 @@ namespace RemoteInputBridge {
           if (backspaces <= 16) {
             if (backspaces > 0) {
               SendVirtualKeyRepeats(0x08, backspaces);
-              if (append.Length > 0) Thread.Sleep(20);
+              if (append.Length > 0) Thread.Sleep(35);
             }
             if (append.Length > 0) PasteOrTypeText(append);
           } else {
             SendCtrlA();
-            Thread.Sleep(25);
+            Thread.Sleep(40);
             if (newText.Length > 0) PasteOrTypeText(newText);
             else SendVirtualKeyRepeats(0x08, 1);
           }
         } else {
           SendCtrlA();
-          Thread.Sleep(25);
+          Thread.Sleep(40);
           if (newText.Length > 0) PasteOrTypeText(newText);
           else SendVirtualKeyRepeats(0x08, 1);
         }
