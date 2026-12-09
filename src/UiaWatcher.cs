@@ -24,6 +24,8 @@ namespace RemoteInputBridge {
     [DllImport("user32.dll")] static extern uint SendInput(uint count, Input[] inputs, int size);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hWnd);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr hWnd, uint gaFlags);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hWnd, out int pid);
 
     readonly int selfPid = Process.GetCurrentProcess().Id;
     readonly AutomationFocusChangedEventHandler handler;
@@ -50,6 +52,7 @@ namespace RemoteInputBridge {
     string lastFocusedRuntimeKey = "";
     System.Threading.Timer debounceTimer;
     System.Threading.Timer pollTimer;
+    volatile bool hasClients;
     bool disposed;
 
     public event Action<FocusFieldInfo> FocusChanged;
@@ -59,10 +62,14 @@ namespace RemoteInputBridge {
       handler = OnAutomationFocusChanged;
     }
 
+    public void SetHasClients(bool active) {
+      hasClients = active;
+    }
+
     public void Start() {
       Automation.AddAutomationFocusChangedEventHandler(handler);
       debounceTimer = new System.Threading.Timer(_ => InspectFocused(), null, 300, Timeout.Infinite);
-      pollTimer = new System.Threading.Timer(_ => PollCurrentElementText(), null, 600, 380);
+      pollTimer = new System.Threading.Timer(_ => PollCurrentElementText(), null, 800, 650);
     }
 
     void OnAutomationFocusChanged(object sender, AutomationFocusChangedEventArgs e) {
@@ -300,23 +307,11 @@ namespace RemoteInputBridge {
     }
 
     void PollCurrentElementText() {
-      if (disposed) return;
+      if (disposed || !hasClients) return;
       lock (applySignalLock) {
         if (workerRunning || hasPendingUpdate) return;
       }
-      if ((DateTime.UtcNow.Ticks - Interlocked.Read(ref lastRemoteApplyTicks)) < TimeSpan.FromMilliseconds(700).Ticks) return;
-
-      try {
-        var focused = AutomationElement.FocusedElement;
-        if (focused != null && focused.Current.ProcessId != selfPid) {
-          string rkey = GetRuntimeKey(focused);
-          if (!string.IsNullOrEmpty(rkey) && rkey != lastFocusedRuntimeKey) {
-            lastFocusedRuntimeKey = rkey;
-            InspectFocused();
-            return;
-          }
-        }
-      } catch { }
+      if ((DateTime.UtcNow.Ticks - Interlocked.Read(ref lastRemoteApplyTicks)) < TimeSpan.FromMilliseconds(900).Ticks) return;
 
       AutomationElement el;
       string sid, prev, appName, fieldName;
@@ -499,12 +494,17 @@ namespace RemoteInputBridge {
           }
         }
 
-        // For Chromium / Electron / React / Monaco / Antigravity editors, use real SendInput so frontend state updates!
-        IntPtr hwnd = new IntPtr(el.Current.NativeWindowHandle);
-        if (hwnd != IntPtr.Zero && GetForegroundWindow() != hwnd) {
-          SetForegroundWindow(hwnd);
+        // For Chromium / Electron / WebView2 / React editors, use real SendInput so frontend state updates!
+        IntPtr fg = GetForegroundWindow();
+        IntPtr hwnd = IntPtr.Zero;
+        try { hwnd = new IntPtr(el.Current.NativeWindowHandle); } catch { }
+        IntPtr rootHwnd = hwnd != IntPtr.Zero ? GetAncestor(hwnd, 2) : IntPtr.Zero;
+        if (rootHwnd == IntPtr.Zero) rootHwnd = hwnd;
+        bool alreadyFg = fg != IntPtr.Zero && (fg == hwnd || fg == rootHwnd);
+        if (!alreadyFg && rootHwnd != IntPtr.Zero) {
+          SetForegroundWindow(rootHwnd);
+          try { el.SetFocus(); } catch { }
         }
-        try { el.SetFocus(); } catch { }
 
         if (atEnd) {
           int prefixLen = CommonPrefixLength(prevText, newText);
