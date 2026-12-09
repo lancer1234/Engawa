@@ -81,9 +81,9 @@ namespace RemoteInputBridge {
     void OnAutomationFocusChanged(object sender, AutomationFocusChangedEventArgs e) {
       if (disposed || !hasClients) return;
       if (debounceTimer == null) {
-        debounceTimer = new System.Threading.Timer(_ => InspectFocused(), null, 100, Timeout.Infinite);
+        debounceTimer = new System.Threading.Timer(_ => InspectFocused(), null, 40, Timeout.Infinite);
       } else {
-        debounceTimer.Change(100, Timeout.Infinite);
+        debounceTimer.Change(40, Timeout.Infinite);
       }
     }
 
@@ -599,12 +599,6 @@ namespace RemoteInputBridge {
 
     void PasteOrTypeText(string text) {
       if (string.IsNullOrEmpty(text)) return;
-      // Direct KEYEVENTF_UNICODE for 1-4 char incremental typing (0 clipboard overhead);
-      // atomic Ctrl+V paste for longer bursts so heavy web apps only re-render once.
-      if (text.Length <= 4 && text.IndexOf('\n') < 0) {
-        SendUnicodeString(text);
-        return;
-      }
       if (SafeClipboardPaste != null) {
         SafeClipboardPaste(text);
       } else {
