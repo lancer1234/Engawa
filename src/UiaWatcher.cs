@@ -572,6 +572,13 @@ namespace RemoteInputBridge {
     }
 
     void PasteOrTypeText(string text) {
+      if (string.IsNullOrEmpty(text)) return;
+      // Use direct KEYEVENTF_UNICODE for short single-line typing (e.g. search boxes like Netflix)
+      // to avoid clipboard race conditions where heavy web pages read the restored clipboard.
+      if (text.Length <= 64 && text.IndexOf('\n') < 0) {
+        SendUnicodeString(text);
+        return;
+      }
       if (SafeClipboardPaste != null) {
         SafeClipboardPaste(text);
       } else {

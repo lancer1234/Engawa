@@ -800,7 +800,7 @@ namespace RemoteInputBridge {
                 inputs[2].type = 1; inputs[2].data.keyboard.key = 0x56; inputs[2].data.keyboard.flags = 2;
                 inputs[3].type = 1; inputs[3].data.keyboard.key = 0x11; inputs[3].data.keyboard.flags = 2;
                 SendInput(4, inputs, Marshal.SizeOf(typeof(Input)));
-                Thread.Sleep(120);
+                Thread.Sleep(300);
                 if (backupText != null) {
                   Clipboard.SetDataObject(backupText, true, 5, 15);
                 } else if (backupImage != null) {
