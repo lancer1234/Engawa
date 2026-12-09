@@ -64,17 +64,27 @@ namespace RemoteInputBridge {
 
     public void SetHasClients(bool active) {
       hasClients = active;
+      if (active && !disposed) {
+        if (debounceTimer == null) {
+          debounceTimer = new System.Threading.Timer(_ => InspectFocused(), null, 60, Timeout.Infinite);
+        } else {
+          debounceTimer.Change(60, Timeout.Infinite);
+        }
+      }
     }
 
     public void Start() {
       Automation.AddAutomationFocusChangedEventHandler(handler);
-      debounceTimer = new System.Threading.Timer(_ => InspectFocused(), null, 300, Timeout.Infinite);
-      pollTimer = new System.Threading.Timer(_ => PollCurrentElementText(), null, 800, 650);
+      pollTimer = new System.Threading.Timer(_ => PollCurrentElementText(), null, 800, 750);
     }
 
     void OnAutomationFocusChanged(object sender, AutomationFocusChangedEventArgs e) {
-      if (disposed) return;
-      if (debounceTimer != null) debounceTimer.Change(120, Timeout.Infinite);
+      if (disposed || !hasClients) return;
+      if (debounceTimer == null) {
+        debounceTimer = new System.Threading.Timer(_ => InspectFocused(), null, 200, Timeout.Infinite);
+      } else {
+        debounceTimer.Change(200, Timeout.Infinite);
+      }
     }
 
     void InspectFocused() {
@@ -102,7 +112,12 @@ namespace RemoteInputBridge {
           EmitIdle();
           return;
         }
-        if (!isWritableInput && (frameworkId.Equals("Chrome", StringComparison.OrdinalIgnoreCase) || className.IndexOf("Chrome", StringComparison.OrdinalIgnoreCase) >= 0)) {
+        string procName = "";
+        try { procName = Process.GetProcessById(pid).ProcessName ?? ""; } catch { }
+        bool isWebView2 = procName.Equals("msedgewebview2", StringComparison.OrdinalIgnoreCase) ||
+                          procName.Equals("ApplicationFrameHost", StringComparison.OrdinalIgnoreCase);
+
+        if (!isWritableInput && !isWebView2 && (frameworkId.Equals("Chrome", StringComparison.OrdinalIgnoreCase) || className.IndexOf("Chrome", StringComparison.OrdinalIgnoreCase) >= 0)) {
           // Walk up up to 4 ancestors for nested contenteditable web editors (e.g. YouTube comments).
           AutomationElement walk = el;
           for (int depth = 0; depth < 4; depth++) {
@@ -149,14 +164,13 @@ namespace RemoteInputBridge {
         bool readFromTextPattern = false;
         if (hasWritableValue) {
           text = ((ValuePattern)vpObj).Current.Value ?? "";
-        } else if (hasTextPattern) {
+        } else if (hasTextPattern && !isWebView2) {
           readFromTextPattern = true;
           try { text = ((TextPattern)tpObj).DocumentRange.GetText(16384) ?? ""; } catch { }
         }
         text = NormalizeReadText(text, readFromTextPattern);
 
-        string appName = "Unknown";
-        try { appName = Process.GetProcessById(pid).ProcessName; } catch { }
+        string appName = string.IsNullOrEmpty(procName) ? "Unknown" : procName;
         string fieldName = el.Current.Name ?? "";
         if (string.IsNullOrWhiteSpace(fieldName)) fieldName = isEditType ? "文字輸入框" : "編輯區";
 
@@ -585,6 +599,12 @@ namespace RemoteInputBridge {
 
     void PasteOrTypeText(string text) {
       if (string.IsNullOrEmpty(text)) return;
+      // Direct KEYEVENTF_UNICODE for short single-line input never touches the clipboard,
+      // preventing stale clipboard text from ever being pasted into slow/WebView2 apps like Netflix.
+      if (text.Length <= 64 && text.IndexOf('\n') < 0) {
+        SendUnicodeString(text);
+        return;
+      }
       if (SafeClipboardPaste != null) {
         SafeClipboardPaste(text);
       } else {
