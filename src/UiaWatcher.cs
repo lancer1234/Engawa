@@ -153,6 +153,8 @@ namespace RemoteInputBridge {
         string fieldName = el.Current.Name ?? "";
         if (string.IsNullOrWhiteSpace(fieldName)) fieldName = isEditType ? "文字輸入框" : "編輯區";
 
+        bool recentRemote = (DateTime.UtcNow.Ticks - Interlocked.Read(ref lastRemoteApplyTicks)) < TimeSpan.FromMilliseconds(2500).Ticks;
+        bool sameSpaField = false;
         string sessionId = Guid.NewGuid().ToString("N").Substring(0, 8);
         IntPtr hwnd = new IntPtr(el.Current.NativeWindowHandle);
         bool isChromium = frameworkId.Equals("Chrome", StringComparison.OrdinalIgnoreCase) ||
@@ -160,9 +162,19 @@ namespace RemoteInputBridge {
                           className.IndexOf("Chrome", StringComparison.OrdinalIgnoreCase) >= 0;
 
         lock (syncLock) {
+          if (recentRemote &&
+              !string.IsNullOrEmpty(currentSessionId) &&
+              pid == currentPid &&
+              string.Equals(fieldName, currentFieldName, StringComparison.Ordinal)) {
+            sameSpaField = true;
+            sessionId = currentSessionId;
+          }
           currentElement = el;
           currentSessionId = sessionId;
-          lastSentText = text;
+          if (!sameSpaField) {
+            lastSentText = text;
+            cursorKnownAtEnd = string.IsNullOrEmpty(text);
+          }
           lastPollCandidate = null;
           pollCandidateCount = 0;
           lastFocusedRuntimeKey = GetRuntimeKey(el);
@@ -173,8 +185,8 @@ namespace RemoteInputBridge {
           currentFieldName = fieldName;
           currentPid = pid;
           currentHwnd = hwnd;
-          cursorKnownAtEnd = string.IsNullOrEmpty(text);
         }
+        if (sameSpaField) return;
 
         var info = new FocusFieldInfo {
           SessionId = sessionId,

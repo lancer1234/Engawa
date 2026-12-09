@@ -212,7 +212,7 @@ namespace RemoteInputBridge {
           suppressClearTimer.Stop();
           suppressClipboard = true;
           if (pasteBackupText != null) {
-            Clipboard.SetDataObject(pasteBackupText, false, 3, 10);
+            Clipboard.SetDataObject(pasteBackupText, true, 5, 10);
           } else if (pasteBackupImage != null) {
             Clipboard.SetImage(pasteBackupImage);
           } else if (pasteBackupFiles != null && pasteBackupFiles.Count > 0) {
@@ -822,7 +822,7 @@ namespace RemoteInputBridge {
                   }
                   hasClipboardBackup = true;
                 }
-                Clipboard.SetDataObject(text, false, 3, 10);
+                Clipboard.SetDataObject(text, true, 5, 10);
                 var inputs = new Input[4];
                 inputs[0].type = 1; inputs[0].data.keyboard.key = 0x11; // Ctrl down
                 inputs[1].type = 1; inputs[1].data.keyboard.key = 0x56; // V down
