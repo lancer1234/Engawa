@@ -31,7 +31,7 @@ namespace RemoteInputBridge {
     [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
 
     const int Port = 19845;
-    const string AppVersion = "1.5.0";
+    const string AppVersion = "1.5.1";
     const int PushHotkeyId = 0x5249;
     const int ShareUrlHotkeyId = 0x524A;
     const int WM_CLIPBOARDUPDATE = 0x031D;
@@ -120,7 +120,12 @@ namespace RemoteInputBridge {
     bool advExpanded;
     readonly List<string> clipboardItems = new List<string>();
     readonly System.Windows.Forms.Timer suppressClearTimer = new System.Windows.Forms.Timer();
+    readonly System.Windows.Forms.Timer restoreClipboardTimer = new System.Windows.Forms.Timer();
     readonly System.Windows.Forms.Timer clipPollTimer = new System.Windows.Forms.Timer();
+    bool hasClipboardBackup;
+    string pasteBackupText;
+    Image pasteBackupImage;
+    StringCollection pasteBackupFiles;
     string lastClipboardImageDataUrl = "";
     string lastClipboardImageUrl = "";
     int lastClipboardImageW, lastClipboardImageH;
@@ -197,6 +202,29 @@ namespace RemoteInputBridge {
         suppressClearTimer.Stop();
         lastClipboardSeq = GetClipboardSequenceNumber();
         suppressClipboard = false;
+      };
+
+      restoreClipboardTimer.Interval = 700;
+      restoreClipboardTimer.Tick += delegate {
+        restoreClipboardTimer.Stop();
+        if (!hasClipboardBackup) return;
+        try {
+          suppressClearTimer.Stop();
+          suppressClipboard = true;
+          if (pasteBackupText != null) {
+            Clipboard.SetDataObject(pasteBackupText, false, 3, 10);
+          } else if (pasteBackupImage != null) {
+            Clipboard.SetImage(pasteBackupImage);
+          } else if (pasteBackupFiles != null && pasteBackupFiles.Count > 0) {
+            Clipboard.SetFileDropList(pasteBackupFiles);
+          }
+        } catch { } finally {
+          hasClipboardBackup = false;
+          pasteBackupText = null;
+          if (pasteBackupImage != null) { pasteBackupImage.Dispose(); pasteBackupImage = null; }
+          pasteBackupFiles = null;
+          suppressClearTimer.Start();
+        }
       };
 
       clipPollTimer.Interval = 550;
@@ -780,39 +808,31 @@ namespace RemoteInputBridge {
         try {
           if (IsHandleCreated) {
             BeginInvoke((Action)delegate {
-              string backupText = null;
-              Image backupImage = null;
-              StringCollection backupFiles = null;
               try {
                 suppressClearTimer.Stop();
+                restoreClipboardTimer.Stop();
                 suppressClipboard = true;
-                if (Clipboard.ContainsText()) {
-                  backupText = Clipboard.GetText();
-                } else if (Clipboard.ContainsImage()) {
-                  try { backupImage = Clipboard.GetImage(); } catch { }
-                } else if (Clipboard.ContainsFileDropList()) {
-                  try { backupFiles = Clipboard.GetFileDropList(); } catch { }
+                if (!hasClipboardBackup) {
+                  if (Clipboard.ContainsText()) {
+                    pasteBackupText = Clipboard.GetText();
+                  } else if (Clipboard.ContainsImage()) {
+                    try { pasteBackupImage = Clipboard.GetImage(); } catch { }
+                  } else if (Clipboard.ContainsFileDropList()) {
+                    try { pasteBackupFiles = Clipboard.GetFileDropList(); } catch { }
+                  }
+                  hasClipboardBackup = true;
                 }
-                Clipboard.SetDataObject(text, true, 5, 15);
+                Clipboard.SetDataObject(text, false, 3, 10);
                 var inputs = new Input[4];
                 inputs[0].type = 1; inputs[0].data.keyboard.key = 0x11; // Ctrl down
                 inputs[1].type = 1; inputs[1].data.keyboard.key = 0x56; // V down
                 inputs[2].type = 1; inputs[2].data.keyboard.key = 0x56; inputs[2].data.keyboard.flags = 2;
                 inputs[3].type = 1; inputs[3].data.keyboard.key = 0x11; inputs[3].data.keyboard.flags = 2;
                 SendInput(4, inputs, Marshal.SizeOf(typeof(Input)));
-                Thread.Sleep(300);
-                if (backupText != null) {
-                  Clipboard.SetDataObject(backupText, true, 5, 15);
-                } else if (backupImage != null) {
-                  Clipboard.SetImage(backupImage);
-                } else if (backupFiles != null && backupFiles.Count > 0) {
-                  Clipboard.SetFileDropList(backupFiles);
-                }
               } catch { } finally {
-                if (backupImage != null) backupImage.Dispose();
-                // Keep suppressClipboard active briefly so async WM_CLIPBOARDUPDATE doesn't leak pasted text.
                 suppressClearTimer.Stop();
                 suppressClearTimer.Start();
+                if (hasClipboardBackup) restoreClipboardTimer.Start();
                 done.Set();
               }
             });

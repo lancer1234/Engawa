@@ -95,7 +95,7 @@ namespace RemoteInputBridge {
           EmitIdle();
           return;
         }
-        if (!isWritableInput) {
+        if (!isWritableInput && (frameworkId.Equals("Chrome", StringComparison.OrdinalIgnoreCase) || className.IndexOf("Chrome", StringComparison.OrdinalIgnoreCase) >= 0)) {
           // Walk up up to 4 ancestors for nested contenteditable web editors (e.g. YouTube comments).
           AutomationElement walk = el;
           for (int depth = 0; depth < 4; depth++) {
@@ -573,12 +573,6 @@ namespace RemoteInputBridge {
 
     void PasteOrTypeText(string text) {
       if (string.IsNullOrEmpty(text)) return;
-      // Use direct KEYEVENTF_UNICODE for short single-line typing (e.g. search boxes like Netflix)
-      // to avoid clipboard race conditions where heavy web pages read the restored clipboard.
-      if (text.Length <= 64 && text.IndexOf('\n') < 0) {
-        SendUnicodeString(text);
-        return;
-      }
       if (SafeClipboardPaste != null) {
         SafeClipboardPaste(text);
       } else {
