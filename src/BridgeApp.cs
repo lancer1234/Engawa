@@ -29,9 +29,17 @@ namespace RemoteInputBridge {
     [DllImport("user32.dll", SetLastError = true)] static extern bool AddClipboardFormatListener(IntPtr hwnd);
     [DllImport("user32.dll", SetLastError = true)] static extern bool RemoveClipboardFormatListener(IntPtr hwnd);
     [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
+    [DllImport("user32.dll", SetLastError = true)] static extern bool OpenClipboard(IntPtr hWndNewOwner);
+    [DllImport("user32.dll", SetLastError = true)] static extern bool CloseClipboard();
+    [DllImport("user32.dll", SetLastError = true)] static extern bool EmptyClipboard();
+    [DllImport("user32.dll", SetLastError = true)] static extern IntPtr SetClipboardData(uint uFormat, IntPtr hMem);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr GlobalAlloc(uint uFlags, UIntPtr dwBytes);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr GlobalLock(IntPtr hMem);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool GlobalUnlock(IntPtr hMem);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr GlobalFree(IntPtr hMem);
 
     const int Port = 19845;
-    const string AppVersion = "1.5.6";
+    const string AppVersion = "1.5.7";
     const int PushHotkeyId = 0x5249;
     const int ShareUrlHotkeyId = 0x524A;
     const int WM_CLIPBOARDUPDATE = 0x031D;
@@ -204,7 +212,7 @@ namespace RemoteInputBridge {
         suppressClipboard = false;
       };
 
-      restoreClipboardTimer.Interval = 2500;
+      restoreClipboardTimer.Interval = 3000;
       restoreClipboardTimer.Tick += delegate {
         restoreClipboardTimer.Stop();
         if (!hasClipboardBackup) return;
@@ -800,6 +808,39 @@ namespace RemoteInputBridge {
       };
     }
 
+    static bool TrySetClipboardUnicode(IntPtr owner, string text) {
+      if (text == null) text = "";
+      for (int attempt = 0; attempt < 6; attempt++) {
+        if (OpenClipboard(owner)) {
+          IntPtr hGlobal = IntPtr.Zero;
+          try {
+            EmptyClipboard();
+            int bytes = (text.Length + 1) * 2;
+            hGlobal = GlobalAlloc(0x0002, (UIntPtr)bytes); // GMEM_MOVEABLE
+            if (hGlobal == IntPtr.Zero) return false;
+            IntPtr ptr = GlobalLock(hGlobal);
+            if (ptr == IntPtr.Zero) { GlobalFree(hGlobal); return false; }
+            try {
+              Marshal.Copy(text.ToCharArray(), 0, ptr, text.Length);
+              Marshal.WriteInt16(ptr, text.Length * 2, 0);
+            } finally {
+              GlobalUnlock(hGlobal);
+            }
+            if (SetClipboardData(13, hGlobal) == IntPtr.Zero) { // CF_UNICODETEXT
+              GlobalFree(hGlobal);
+              return false;
+            }
+            hGlobal = IntPtr.Zero; // Owned by Windows clipboard now
+            return true;
+          } finally {
+            CloseClipboard();
+          }
+        }
+        Thread.Sleep(5);
+      }
+      return false;
+    }
+
     bool uiaWired;
     void EnsureUiaWired() {
       if (uiaWired) return;
@@ -823,16 +864,16 @@ namespace RemoteInputBridge {
                   }
                   hasClipboardBackup = true;
                 }
-                Clipboard.SetDataObject(text, true, 5, 10);
-                if (!Clipboard.ContainsText() || Clipboard.GetText() != text) {
-                  throw new InvalidOperationException("Clipboard write did not commit");
+                if (TrySetClipboardUnicode(Handle, text)) {
+                  var inputs = new Input[4];
+                  inputs[0].type = 1; inputs[0].data.keyboard.key = 0x11; // Ctrl down
+                  inputs[1].type = 1; inputs[1].data.keyboard.key = 0x56; // V down
+                  inputs[2].type = 1; inputs[2].data.keyboard.key = 0x56; inputs[2].data.keyboard.flags = 2;
+                  inputs[3].type = 1; inputs[3].data.keyboard.key = 0x11; inputs[3].data.keyboard.flags = 2;
+                  SendInput(4, inputs, Marshal.SizeOf(typeof(Input)));
+                } else {
+                  UiaWatcher.SendUnicodeString(text);
                 }
-                var inputs = new Input[4];
-                inputs[0].type = 1; inputs[0].data.keyboard.key = 0x11; // Ctrl down
-                inputs[1].type = 1; inputs[1].data.keyboard.key = 0x56; // V down
-                inputs[2].type = 1; inputs[2].data.keyboard.key = 0x56; inputs[2].data.keyboard.flags = 2;
-                inputs[3].type = 1; inputs[3].data.keyboard.key = 0x11; inputs[3].data.keyboard.flags = 2;
-                SendInput(4, inputs, Marshal.SizeOf(typeof(Input)));
               } catch { } finally {
                 suppressClearTimer.Stop();
                 suppressClearTimer.Start();

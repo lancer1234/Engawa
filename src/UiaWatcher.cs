@@ -598,10 +598,6 @@ namespace RemoteInputBridge {
 
     void PasteOrTypeText(string text) {
       if (string.IsNullOrEmpty(text)) return;
-      if (text.Length <= 64 && text.IndexOf('\n') < 0) {
-        SendUnicodeString(text);
-        return;
-      }
       if (SafeClipboardPaste != null) {
         SafeClipboardPaste(text);
       } else {
@@ -628,7 +624,7 @@ namespace RemoteInputBridge {
       SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(Input)));
     }
 
-    static void SendUnicodeString(string text) {
+    public static void SendUnicodeString(string text) {
       if (string.IsNullOrEmpty(text)) return;
       var inputs = new List<Input>(text.Length * 2);
       for (int i = 0; i < text.Length; i++) {
