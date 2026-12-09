@@ -31,7 +31,7 @@ namespace RemoteInputBridge {
     [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
 
     const int Port = 19845;
-    const string AppVersion = "1.5.5";
+    const string AppVersion = "1.5.6";
     const int PushHotkeyId = 0x5249;
     const int ShareUrlHotkeyId = 0x524A;
     const int WM_CLIPBOARDUPDATE = 0x031D;
@@ -824,6 +824,9 @@ namespace RemoteInputBridge {
                   hasClipboardBackup = true;
                 }
                 Clipboard.SetDataObject(text, true, 5, 10);
+                if (!Clipboard.ContainsText() || Clipboard.GetText() != text) {
+                  throw new InvalidOperationException("Clipboard write did not commit");
+                }
                 var inputs = new Input[4];
                 inputs[0].type = 1; inputs[0].data.keyboard.key = 0x11; // Ctrl down
                 inputs[1].type = 1; inputs[1].data.keyboard.key = 0x56; // V down

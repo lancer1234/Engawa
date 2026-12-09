@@ -510,8 +510,7 @@ namespace RemoteInputBridge {
 
         // For Chromium / Electron / WebView2 / React editors, use real SendInput so frontend state updates!
         IntPtr fg = GetForegroundWindow();
-        IntPtr hwnd = IntPtr.Zero;
-        try { hwnd = new IntPtr(el.Current.NativeWindowHandle); } catch { }
+        IntPtr hwnd = currentHwnd;
         IntPtr rootHwnd = hwnd != IntPtr.Zero ? GetAncestor(hwnd, 2) : IntPtr.Zero;
         if (rootHwnd == IntPtr.Zero) rootHwnd = hwnd;
         bool alreadyFg = fg != IntPtr.Zero && (fg == hwnd || fg == rootHwnd);
@@ -599,6 +598,10 @@ namespace RemoteInputBridge {
 
     void PasteOrTypeText(string text) {
       if (string.IsNullOrEmpty(text)) return;
+      if (text.Length <= 64 && text.IndexOf('\n') < 0) {
+        SendUnicodeString(text);
+        return;
+      }
       if (SafeClipboardPaste != null) {
         SafeClipboardPaste(text);
       } else {
