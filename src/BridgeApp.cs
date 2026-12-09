@@ -39,7 +39,7 @@ namespace RemoteInputBridge {
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr GlobalFree(IntPtr hMem);
 
     const int Port = 19845;
-    const string AppVersion = "1.5.9";
+    const string AppVersion = "1.6.0";
     const int PushHotkeyId = 0x5249;
     const int ShareUrlHotkeyId = 0x524A;
     const int WM_CLIPBOARDUPDATE = 0x031D;

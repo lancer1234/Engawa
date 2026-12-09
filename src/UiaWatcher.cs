@@ -537,7 +537,10 @@ namespace RemoteInputBridge {
           int prefixLen = CommonPrefixLength(prevText, newText);
           int backspaces = CountTextElements(prevText, prefixLen);
           string append = newText.Substring(prefixLen);
-          if (backspaces <= 16) {
+          // In Chromium/Omnibox (inline autocomplete eats Backspace) or short inputs,
+          // use atomic Ctrl+A + paste whenever any deletion/replacement is needed so punctuation is never eaten.
+          bool useIncrementalBackspace = backspaces == 0 || (!isChromium && backspaces <= 16) || (newText.Length > 120 && backspaces <= 16);
+          if (useIncrementalBackspace) {
             if (backspaces > 0) {
               SendVirtualKeyRepeats(0x08, backspaces);
               if (append.Length > 0) Thread.Sleep(35);
