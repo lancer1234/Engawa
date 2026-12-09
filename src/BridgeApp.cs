@@ -31,7 +31,7 @@ namespace RemoteInputBridge {
     [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
 
     const int Port = 19845;
-    const string AppVersion = "1.5.3";
+    const string AppVersion = "1.5.4";
     const int PushHotkeyId = 0x5249;
     const int ShareUrlHotkeyId = 0x524A;
     const int WM_CLIPBOARDUPDATE = 0x031D;

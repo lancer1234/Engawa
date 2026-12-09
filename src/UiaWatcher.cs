@@ -81,9 +81,9 @@ namespace RemoteInputBridge {
     void OnAutomationFocusChanged(object sender, AutomationFocusChangedEventArgs e) {
       if (disposed || !hasClients) return;
       if (debounceTimer == null) {
-        debounceTimer = new System.Threading.Timer(_ => InspectFocused(), null, 200, Timeout.Infinite);
+        debounceTimer = new System.Threading.Timer(_ => InspectFocused(), null, 100, Timeout.Infinite);
       } else {
-        debounceTimer.Change(200, Timeout.Infinite);
+        debounceTimer.Change(100, Timeout.Infinite);
       }
     }
 
@@ -532,13 +532,13 @@ namespace RemoteInputBridge {
             if (append.Length > 0) PasteOrTypeText(append);
           } else {
             SendCtrlA();
-            Thread.Sleep(75);
+            Thread.Sleep(25);
             if (newText.Length > 0) PasteOrTypeText(newText);
             else SendVirtualKeyRepeats(0x08, 1);
           }
         } else {
           SendCtrlA();
-          Thread.Sleep(75);
+          Thread.Sleep(25);
           if (newText.Length > 0) PasteOrTypeText(newText);
           else SendVirtualKeyRepeats(0x08, 1);
         }
@@ -599,9 +599,9 @@ namespace RemoteInputBridge {
 
     void PasteOrTypeText(string text) {
       if (string.IsNullOrEmpty(text)) return;
-      // Direct KEYEVENTF_UNICODE for short single-line input never touches the clipboard,
-      // preventing stale clipboard text from ever being pasted into slow/WebView2 apps like Netflix.
-      if (text.Length <= 64 && text.IndexOf('\n') < 0) {
+      // Direct KEYEVENTF_UNICODE for 1-4 char incremental typing (0 clipboard overhead);
+      // atomic Ctrl+V paste for longer bursts so heavy web apps only re-render once.
+      if (text.Length <= 4 && text.IndexOf('\n') < 0) {
         SendUnicodeString(text);
         return;
       }
