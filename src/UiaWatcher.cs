@@ -174,7 +174,7 @@ namespace RemoteInputBridge {
         string fieldName = el.Current.Name ?? "";
         if (string.IsNullOrWhiteSpace(fieldName)) fieldName = isEditType ? "文字輸入框" : "編輯區";
 
-        bool recentRemote = (DateTime.UtcNow.Ticks - Interlocked.Read(ref lastRemoteApplyTicks)) < TimeSpan.FromMilliseconds(2500).Ticks;
+        bool recentRemote = (DateTime.UtcNow.Ticks - Interlocked.Read(ref lastRemoteApplyTicks)) < TimeSpan.FromMilliseconds(4000).Ticks;
         bool sameSpaField = false;
         string sessionId = Guid.NewGuid().ToString("N").Substring(0, 8);
         IntPtr hwnd = new IntPtr(el.Current.NativeWindowHandle);
@@ -325,7 +325,8 @@ namespace RemoteInputBridge {
       lock (applySignalLock) {
         if (workerRunning || hasPendingUpdate) return;
       }
-      if ((DateTime.UtcNow.Ticks - Interlocked.Read(ref lastRemoteApplyTicks)) < TimeSpan.FromMilliseconds(900).Ticks) return;
+      long sinceApplyTicks = DateTime.UtcNow.Ticks - Interlocked.Read(ref lastRemoteApplyTicks);
+      if (sinceApplyTicks < TimeSpan.FromMilliseconds(2500).Ticks) return;
 
       AutomationElement el;
       string sid, prev, appName, fieldName;
