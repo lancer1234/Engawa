@@ -3,13 +3,13 @@
 </p>
 
 # Engawa (縁側)
-*(formerly RemoteInputBridge)*
+*(formerly RemoteInputBridge · App Store EN: **Engawa - Windows Sync & Drop**)*
 
-**Your iPhone, effortlessly extended to Windows.**
+**Your iPhone, iPad, and Mac, effortlessly extended to Windows.**
 
-Over your local Wi-Fi, Engawa turns your iPhone into a live keyboard, lossless file & 4K screenshot channel, media remote, wireless multi-touch trackpad, and Xbox 360 / PS4 console gamepad for Windows—completely peer-to-peer, with zero cloud storage, ads, or subscriptions. Fully localized in Traditional Chinese, English, and Japanese.
+Over your local Wi-Fi, Engawa lets you stream files, photos, videos, and lossless 4K screenshots both ways between Windows and your iPhone, iPad, or Mac—with zero-QR one-tap LAN pairing, full-window Mac Finder drag-and-drop, live keyboard, 120Hz multi-touch trackpad, media remote, and Xbox 360 / PS4 console gamepad. Completely peer-to-peer, with zero cloud storage, ads, or subscriptions. Fully localized in Traditional Chinese, English, and Japanese.
 
-**[Download on App Store](https://apps.apple.com/app/remoteinput/id6843201241)** · **[Download for Windows](https://github.com/lancer1234/Engawa/releases/latest)** · [Official Page](https://makotolab.tw/projects/engawa/?lang=en) · [Privacy Policy](https://makotolab.tw/privacy/)
+**[Download on App Store (iPhone / iPad / Mac)](https://apps.apple.com/app/remoteinput/id6843201241)** · **[Download for Windows](https://github.com/lancer1234/Engawa/releases/latest)** · [Official Page](https://makotolab.tw/projects/engawa/?lang=en) · [Privacy Policy](https://makotolab.tw/privacy/)
 
 <p align="center">
   <img src="docs/screenshots/en/hero-showcase.jpg" alt="Engawa Overview" width="100%" />
@@ -17,7 +17,20 @@ Over your local Wi-Fi, Engawa turns your iPhone into a live keyboard, lossless f
 
 ---
 
-## Screenshots
+## Mac Desktop Screenshots (macOS 14+)
+
+<p align="center">
+  <img src="docs/screenshots/en/mac_01_workspace_light.jpg" alt="Engawa for Mac Dual-Column Workspace and Finder Drag-and-Drop" width="100%" />
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/en/mac_02_media_dark.jpg" alt="Engawa for Mac Media Remote" width="48%" />
+  <img src="docs/screenshots/en/mac_03_pairing_light.jpg" alt="Engawa for Mac Zero-QR One-Tap LAN Pairing" width="48%" />
+</p>
+
+---
+
+## iPhone / iPhone Duo / iPad Screenshots
 
 <table>
   <tr>
@@ -27,7 +40,7 @@ Over your local Wi-Fi, Engawa turns your iPhone into a live keyboard, lossless f
   </tr>
   <tr>
     <td align="center" width="33%"><img src="docs/screenshots/en/03_gamepad_dark.jpg" alt="Xbox and PS4 Gamepad" /></td>
-    <td align="center" width="33%"><img src="docs/screenshots/en/04_trackpad_light.jpg" alt="Wireless Trackpad" /></td>
+    <td align="center" width="33%"><img src="docs/screenshots/en/04_trackpad_light.jpg" alt="120Hz Wireless Trackpad" /></td>
     <td align="center" width="33%"><img src="docs/screenshots/en/04_duo_dual_gamepad_dark.jpg" alt="iPhone Duo Trackpad + Gamepad" /></td>
   </tr>
 </table>
@@ -41,24 +54,27 @@ Over your local Wi-Fi, Engawa turns your iPhone into a live keyboard, lossless f
 
 ## Key Features
 
-- **Lossless Multi-File Drop**: Right-click files (`Engawa: Send to Phone`) or drag-and-drop multiple files to stream directly to iPhone at full original quality, with Save All and lock-screen arrival alerts.
-- **Full-Resolution PC Screenshots**: Copy any image on Windows (`Ctrl + C`) to sync the latest 12 lossless screenshots straight to iPhone ready to copy or save to Photos.
-- **Live Typing & Link Handoff**: Click any text field on Windows and type or dictate straight from your iPhone keyboard; press `Ctrl + Alt + S` in Chrome/Edge to open the active tab in Safari on iPhone.
-- **Native Camera QR Pairing**: Powered by Apple Universal Links (`makotolab.tw/pair`), scanning the Windows QR code from the native iPhone Camera launches and pairs Engawa directly—while Android devices automatically open the built-in local web UI.
-- **Wireless Trackpad & Presenter**: Smooth cursor movement, two-finger scroll, right-click, slide navigation, and handy Windows shortcuts.
-- **Xbox 360 / PS4 Virtual Gamepad**: Switching to Xbox 360 or PS4 automatically enters full-screen landscape layout with haptics, natively recognized by Steam and PC games via `ViGEmBus`.
-- **Media Remote & Dynamic Island**: Live cover art, timeline scrubbing, Windows system volume, and an animated Dynamic Island waveform.
-- **Built for iPhone Duo**: Hinge-aligned dual-screen layouts keep every control off the fold—split typing & files, tabletop media deck, and simultaneous Trackpad-above / Gamepad-below handheld mode.
+- **Two-Way Lossless File Drop (Windows ↔ iPhone / iPad / Mac)**:
+  - **Windows → Apple devices**: Right-click files (`Engawa: Send to Phone`) or drag-and-drop multiple files to stream at full original quality with Save All and arrival alerts.
+  - **Apple devices → Windows**: Send photos, videos, and any files straight back from the iOS Share Sheet (app icon row **Engawa** and bottom Actions row **Send to Windows**), in-app multi-picker, or by **dragging files from Mac Finder anywhere onto the Engawa window**—streamed directly to `POST /upload` with zero memory bloat and Windows arrival notifications.
+- **Dedicated Mac Desktop Workspace (macOS 14+)**: A clean dual-column desktop UI combining live typing, clipboard history, media remote, and full-window Finder drag-and-drop—without touch-only Gamepad or Trackpad clutter.
+- **Zero-QR One-Tap LAN Pairing**: Tap a discovered Windows PC in Settings and click Approve on Windows to pair securely without scanning a QR code (with automatic IP recovery after reboots). Native camera QR pairing via Apple Universal Links (`makotolab.tw/pair`) is also supported, while Android devices automatically open the built-in local web UI.
+- **Full-Resolution PC Screenshots**: Copy any image on Windows (`Ctrl + C`) to sync the latest 12 lossless screenshots straight to your Apple devices ready to copy or save to Photos.
+- **Live Typing & Link Handoff**: Click any text field on Windows and type or dictate from your iPhone, iPad, or Mac; press `Ctrl + Alt + S` in Chrome/Edge to open the active tab in Safari.
+- **120Hz Trackpad + 250Hz Cursor Smoothing (iPhone / iPad)**: Synchronized 60–120Hz `CADisplayLink` touch sampling paired with 250Hz Windows micro-step interpolation, two-finger scroll, right-click, slide navigation, and handy shortcuts.
+- **Xbox 360 / PS4 Virtual Gamepad (iPhone / iPad)**: Switching to Xbox 360 or PS4 automatically enters full-screen landscape layout with haptics, natively recognized by Steam and PC games via `ViGEmBus`.
+- **Media Remote & Dynamic Island**: Live cover art, timeline scrubbing, and Windows system volume across Mac, iPhone, and iPad—plus an animated Dynamic Island waveform on iPhone.
+- **Built for iPhone Duo & iPad**: Hinge-aligned dual-screen layouts on iPhone Duo and orientation-aware split workspaces on iPad—including split typing & files, tabletop media deck, and simultaneous Trackpad-above / Gamepad-below handheld mode.
 
-> The Windows app is free and open-source (Traditional Chinese, English, and Japanese) with a built-in mobile web UI. The iOS app is free to download with zero ads, and Engawa Pro offers a **7-day free trial** and a **one-time purchase**.
+> The Windows app is free and open-source (Traditional Chinese, English, and Japanese) with a built-in mobile web UI. The Apple app (iPhone / iPad / Mac) is free to download with zero ads; Engawa Pro offers a **7-day free trial** and a **Universal one-time purchase** across iPhone, iPad, and Mac. *(Note: Gamepad, Trackpad, and Dynamic Island are iPhone / iPad exclusive.)*
 
 ---
 
 ## Quick Start (Windows 10 / 11)
 
-1. Download and run **`RemoteInputBridge-Setup.exe`** from [Releases](https://github.com/lancer1234/Engawa/releases/latest) (auto-configures startup, Windows Firewall, and the `ViGEmBus` virtual gamepad driver).
-2. Install **Engawa** from the [App Store](https://apps.apple.com/app/remoteinput/id6843201241) on the same Wi-Fi network.
-3. Open Engawa for automatic LAN discovery, or scan the QR code on Windows directly with your **iPhone or Android camera**.
+1. Download and run the latest **`RemoteInputBridge-Setup.exe`** (v1.6.3+) from [Releases](https://github.com/lancer1234/Engawa/releases/latest) (auto-configures startup, Windows Firewall, and the `ViGEmBus` virtual gamepad driver).
+2. Install **Engawa - Windows Sync & Drop** from the [App Store](https://apps.apple.com/app/remoteinput/id6843201241) on your iPhone, iPad, or Mac on the same Wi-Fi network.
+3. Open Settings in Engawa, tap your discovered Windows PC, and click **Approve** on Windows—or scan the Windows QR code directly with your **iPhone or Android camera**.
 
 ## Privacy by Design
 
