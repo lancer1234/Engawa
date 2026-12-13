@@ -58,6 +58,7 @@ namespace RemoteInputBridge {
     public event Action<string, int, int> MouseActionReceived;
     public event Action<string> LocalShareRequested;
     public event Action<string, long> FileUploaded;
+    public event Action<string> UrlUploaded;
     public event Action<string, string> PairRequested;
     public Func<string> ReceiveFolderProvider;
     public event Action<int> ClientCountChanged;
@@ -204,6 +205,10 @@ namespace RemoteInputBridge {
       }
       if (firstLine.IndexOf("GET /pair-status", StringComparison.OrdinalIgnoreCase) >= 0) {
         HandlePairStatus(stream, firstLine);
+        return;
+      }
+      if (firstLine.IndexOf("/open-url", StringComparison.OrdinalIgnoreCase) >= 0) {
+        HandleOpenUrl(stream, firstLine, reqHeader);
         return;
       }
       if (firstLine.IndexOf("POST /upload", StringComparison.OrdinalIgnoreCase) >= 0) {
@@ -401,6 +406,23 @@ namespace RemoteInputBridge {
       }
 
       string finalName = Path.GetFileName(destPath);
+      if (safeName.StartsWith("Shared_Link_", StringComparison.OrdinalIgnoreCase) &&
+          safeName.EndsWith(".txt", StringComparison.OrdinalIgnoreCase) &&
+          received > 0 && received <= 4096) {
+        try {
+          string linkText = File.ReadAllText(destPath, Encoding.UTF8).Trim();
+          if ((linkText.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+               linkText.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) &&
+              linkText.IndexOf('\n') < 0 && linkText.IndexOf(' ') < 0) {
+            try { File.Delete(destPath); } catch { }
+            string urlResp = string.Format("{{\"ok\":true,\"kind\":\"url\",\"url\":\"{0}\"}}", EscapeJson(linkText));
+            WriteSimpleResponse(stream, "200 OK", "application/json", urlResp);
+            if (UrlUploaded != null) UrlUploaded(linkText);
+            return;
+          }
+        } catch { }
+      }
+
       string okJson = string.Format(
         "{{\"ok\":true,\"fileName\":\"{0}\",\"size\":{1},\"savedPath\":\"{2}\"}}",
         EscapeJson(finalName),
@@ -409,6 +431,35 @@ namespace RemoteInputBridge {
       );
       WriteSimpleResponse(stream, "200 OK", "application/json", okJson);
       if (FileUploaded != null) FileUploaded(destPath, received);
+    }
+
+    void HandleOpenUrl(NetworkStream stream, string firstLine, string reqHeader) {
+      var mPath = Regex.Match(firstLine, @"(?:GET|POST)\s+([^\s]+)");
+      string reqPath = mPath.Success ? mPath.Groups[1].Value : "/open-url";
+      string reqToken = ExtractQueryParam(reqPath, "token");
+      if (!string.IsNullOrEmpty(token) && !string.Equals(reqToken, token, StringComparison.Ordinal)) {
+        WriteSimpleResponse(stream, "403 Forbidden", "application/json", "{\"ok\":false,\"error\":\"Forbidden\"}");
+        return;
+      }
+      string targetUrl = ExtractQueryParam(reqPath, "url");
+      int contentLen = 0;
+      var mLen = Regex.Match(reqHeader ?? "", @"^Content-Length:\s*(\d+)", RegexOptions.Multiline | RegexOptions.IgnoreCase);
+      if (mLen.Success) int.TryParse(mLen.Groups[1].Value, out contentLen);
+      if (contentLen > 0 && contentLen <= 4096) {
+        try {
+          byte[] bodyBytes = ReadExact(stream, contentLen);
+          string bodyStr = Encoding.UTF8.GetString(bodyBytes);
+          if (string.IsNullOrWhiteSpace(targetUrl)) targetUrl = ExtractJsonString(bodyStr, "url");
+        } catch { }
+      }
+      targetUrl = (targetUrl ?? "").Trim();
+      if (!targetUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+          !targetUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) {
+        WriteSimpleResponse(stream, "400 Bad Request", "application/json", "{\"ok\":false,\"error\":\"Invalid URL\"}");
+        return;
+      }
+      WriteSimpleResponse(stream, "200 OK", "application/json", string.Format("{{\"ok\":true,\"url\":\"{0}\"}}", EscapeJson(targetUrl)));
+      if (UrlUploaded != null) UrlUploaded(targetUrl);
     }
 
     void HandlePairRequest(NetworkStream stream, string firstLine, string reqHeader) {

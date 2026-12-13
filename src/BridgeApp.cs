@@ -42,7 +42,7 @@ namespace RemoteInputBridge {
     [DllImport("winmm.dll")] static extern uint timeEndPeriod(uint uPeriod);
 
     const int Port = 19845;
-    const string AppVersion = "1.6.3";
+    const string AppVersion = "1.6.4";
     const string ToastAumid = "MAKOTOLAB.Engawa";
     const int PushHotkeyId = 0x5249;
     const int ShareUrlHotkeyId = 0x524A;
@@ -668,6 +668,20 @@ namespace RemoteInputBridge {
       };
 
       ws.ReceiveFolderProvider = () => GetEffectiveReceiveFolder();
+      ws.UrlUploaded += url => {
+        SafeUI(() => {
+          Log(L("已開啟來自手機的網頁：", "Opened webpage from phone: ", "スマホから受信したWebページを開きました：") + url);
+          try {
+            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+          } catch { }
+          ShowWindowsToast(
+            L("已開啟來自手機的網頁", "Opened webpage from phone", "スマホのWebページを開きました"),
+            url,
+            null
+          );
+        });
+      };
+
       ws.FileUploaded += (savedPath, size) => {
         SafeUI(() => {
           string name = Path.GetFileName(savedPath);
