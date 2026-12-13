@@ -24,6 +24,13 @@ namespace RemoteInputBridge {
       public long Size;
     }
 
+    sealed class PairRequestEntry {
+      public string Id;
+      public string DeviceName;
+      public string Status; // pending | approved | rejected
+      public DateTime CreatedUtc;
+    }
+
     readonly int port;
     readonly string token;
     readonly Func<string> htmlProvider;
@@ -32,6 +39,8 @@ namespace RemoteInputBridge {
     readonly Dictionary<string, SharedFileEntry> sharedFiles = new Dictionary<string, SharedFileEntry>();
     readonly List<string> sharedFileOrder = new List<string>();
     readonly object filesLock = new object();
+    readonly Dictionary<string, PairRequestEntry> pairRequests = new Dictionary<string, PairRequestEntry>();
+    readonly object pairLock = new object();
     byte[] latestClipboardImageBytes;
     string latestClipboardImageId = "";
     string latestClipboardImageMime = "image/png";
@@ -48,6 +57,9 @@ namespace RemoteInputBridge {
     public event Action GamepadDisconnectReceived;
     public event Action<string, int, int> MouseActionReceived;
     public event Action<string> LocalShareRequested;
+    public event Action<string, long> FileUploaded;
+    public event Action<string, string> PairRequested;
+    public Func<string> ReceiveFolderProvider;
     public event Action<int> ClientCountChanged;
 
     public int ClientCount { get { lock (clientsLock) return clients.Count; } }
@@ -175,7 +187,30 @@ namespace RemoteInputBridge {
       return id;
     }
 
+    public void ResolvePairRequest(string requestId, bool approved) {
+      if (string.IsNullOrEmpty(requestId)) return;
+      lock (pairLock) {
+        PairRequestEntry entry;
+        if (pairRequests.TryGetValue(requestId, out entry)) {
+          entry.Status = approved ? "approved" : "rejected";
+        }
+      }
+    }
+
     void ServeHttp(TcpClient tcp, NetworkStream stream, string firstLine, string reqHeader) {
+      if (firstLine.IndexOf("/pair-request", StringComparison.OrdinalIgnoreCase) >= 0) {
+        HandlePairRequest(stream, firstLine, reqHeader);
+        return;
+      }
+      if (firstLine.IndexOf("GET /pair-status", StringComparison.OrdinalIgnoreCase) >= 0) {
+        HandlePairStatus(stream, firstLine);
+        return;
+      }
+      if (firstLine.IndexOf("POST /upload", StringComparison.OrdinalIgnoreCase) >= 0) {
+        HandleFileUpload(tcp, stream, firstLine, reqHeader);
+        return;
+      }
+
       if (firstLine.IndexOf("GET /local-send", StringComparison.OrdinalIgnoreCase) >= 0) {
         var remoteEp = tcp.Client.RemoteEndPoint as IPEndPoint;
         if (remoteEp == null || !IPAddress.IsLoopback(remoteEp.Address)) {
@@ -304,6 +339,185 @@ namespace RemoteInputBridge {
       byte[] hb = Encoding.ASCII.GetBytes(header);
       stream.Write(hb, 0, hb.Length);
       stream.Write(body, 0, body.Length);
+    }
+
+    void HandleFileUpload(TcpClient tcp, NetworkStream stream, string firstLine, string reqHeader) {
+      var mPath = Regex.Match(firstLine, @"POST\s+([^\s]+)");
+      string reqPath = mPath.Success ? mPath.Groups[1].Value : "/upload";
+      string reqToken = ExtractQueryParam(reqPath, "token");
+      if (!string.IsNullOrEmpty(token) && !string.Equals(reqToken, token, StringComparison.Ordinal)) {
+        WriteSimpleResponse(stream, "403 Forbidden", "application/json", "{\"ok\":false,\"error\":\"Forbidden\"}");
+        return;
+      }
+
+      long contentLength = -1;
+      var mLen = Regex.Match(reqHeader ?? "", @"^Content-Length:\s*(\d+)", RegexOptions.Multiline | RegexOptions.IgnoreCase);
+      if (mLen.Success) long.TryParse(mLen.Groups[1].Value, out contentLength);
+      if (contentLength < 0) {
+        WriteSimpleResponse(stream, "411 Length Required", "application/json", "{\"ok\":false,\"error\":\"Content-Length required\"}");
+        return;
+      }
+
+      string rawName = ExtractQueryParam(reqPath, "name");
+      if (string.IsNullOrWhiteSpace(rawName)) {
+        var mName = Regex.Match(reqHeader ?? "", @"^X-File-Name:\s*(.+)", RegexOptions.Multiline | RegexOptions.IgnoreCase);
+        if (mName.Success) {
+          try { rawName = Uri.UnescapeDataString(mName.Groups[1].Value.Trim()); }
+          catch { rawName = mName.Groups[1].Value.Trim(); }
+        }
+      }
+
+      string safeName = SanitizeFileName(rawName);
+      string dir = ReceiveFolderProvider != null ? ReceiveFolderProvider() : null;
+      if (string.IsNullOrWhiteSpace(dir)) {
+        dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "Engawa");
+      }
+      Directory.CreateDirectory(dir);
+      string destPath = GetUniqueFilePath(dir, safeName);
+
+      long received = 0;
+      bool completed = false;
+      try {
+        tcp.ReceiveTimeout = 60000;
+        using (var fs = new FileStream(destPath, FileMode.Create, FileAccess.Write, FileShare.None)) {
+          byte[] buf = new byte[65536];
+          while (received < contentLength) {
+            int toRead = (int)Math.Min(buf.Length, contentLength - received);
+            int r = stream.Read(buf, 0, toRead);
+            if (r <= 0) break;
+            fs.Write(buf, 0, r);
+            received += r;
+          }
+        }
+        completed = (received == contentLength);
+      } catch {
+        completed = false;
+      }
+
+      if (!completed) {
+        try { if (File.Exists(destPath)) File.Delete(destPath); } catch { }
+        WriteSimpleResponse(stream, "400 Bad Request", "application/json", "{\"ok\":false,\"error\":\"Incomplete upload\"}");
+        return;
+      }
+
+      string finalName = Path.GetFileName(destPath);
+      string okJson = string.Format(
+        "{{\"ok\":true,\"fileName\":\"{0}\",\"size\":{1},\"savedPath\":\"{2}\"}}",
+        EscapeJson(finalName),
+        received,
+        EscapeJson(destPath)
+      );
+      WriteSimpleResponse(stream, "200 OK", "application/json", okJson);
+      if (FileUploaded != null) FileUploaded(destPath, received);
+    }
+
+    void HandlePairRequest(NetworkStream stream, string firstLine, string reqHeader) {
+      var mPath = Regex.Match(firstLine, @"(?:GET|POST)\s+([^\s]+)");
+      string reqPath = mPath.Success ? mPath.Groups[1].Value : "/pair-request";
+      string reqId = ExtractQueryParam(reqPath, "id");
+      string deviceName = ExtractQueryParam(reqPath, "device");
+
+      int contentLen = 0;
+      var mLen = Regex.Match(reqHeader ?? "", @"^Content-Length:\s*(\d+)", RegexOptions.Multiline | RegexOptions.IgnoreCase);
+      if (mLen.Success) int.TryParse(mLen.Groups[1].Value, out contentLen);
+      if (contentLen > 0 && contentLen <= 4096) {
+        try {
+          byte[] bodyBytes = ReadExact(stream, contentLen);
+          string bodyStr = Encoding.UTF8.GetString(bodyBytes);
+          if (string.IsNullOrWhiteSpace(reqId)) reqId = ExtractJsonString(bodyStr, "requestId");
+          if (string.IsNullOrWhiteSpace(reqId)) reqId = ExtractJsonString(bodyStr, "id");
+          if (string.IsNullOrWhiteSpace(deviceName)) deviceName = ExtractJsonString(bodyStr, "deviceName");
+        } catch { }
+      }
+
+      if (string.IsNullOrWhiteSpace(reqId)) reqId = Guid.NewGuid().ToString("N").Substring(0, 12);
+      if (string.IsNullOrWhiteSpace(deviceName)) deviceName = "iPhone";
+
+      bool isNew = false;
+      lock (pairLock) {
+        var now = DateTime.UtcNow;
+        var expired = new List<string>();
+        foreach (var kv in pairRequests) {
+          if ((now - kv.Value.CreatedUtc).TotalMinutes > 2) expired.Add(kv.Key);
+        }
+        foreach (var k in expired) pairRequests.Remove(k);
+
+        if (!pairRequests.ContainsKey(reqId)) {
+          pairRequests[reqId] = new PairRequestEntry {
+            Id = reqId,
+            DeviceName = deviceName,
+            Status = "pending",
+            CreatedUtc = now
+          };
+          isNew = true;
+        }
+      }
+
+      string resp = string.Format("{{\"ok\":true,\"id\":\"{0}\",\"status\":\"pending\"}}", EscapeJson(reqId));
+      WriteSimpleResponse(stream, "200 OK", "application/json", resp);
+      if (isNew && PairRequested != null) {
+        ThreadPool.QueueUserWorkItem(_ => PairRequested(reqId, deviceName));
+      }
+    }
+
+    void HandlePairStatus(NetworkStream stream, string firstLine) {
+      var mPath = Regex.Match(firstLine, @"GET\s+([^\s]+)");
+      string reqPath = mPath.Success ? mPath.Groups[1].Value : "/pair-status";
+      string reqId = ExtractQueryParam(reqPath, "id");
+      PairRequestEntry entry = null;
+      if (!string.IsNullOrEmpty(reqId)) {
+        lock (pairLock) { pairRequests.TryGetValue(reqId, out entry); }
+      }
+      if (entry == null || (DateTime.UtcNow - entry.CreatedUtc).TotalMinutes > 2) {
+        WriteSimpleResponse(stream, "404 Not Found", "application/json", "{\"status\":\"expired\"}");
+        return;
+      }
+      if (entry.Status == "approved") {
+        string hostName = Environment.MachineName ?? "Windows PC";
+        string ok = string.Format(
+          "{{\"status\":\"approved\",\"token\":\"{0}\",\"hostName\":\"{1}\",\"port\":{2}}}",
+          EscapeJson(token ?? ""),
+          EscapeJson(hostName),
+          port
+        );
+        WriteSimpleResponse(stream, "200 OK", "application/json", ok);
+        return;
+      }
+      WriteSimpleResponse(stream, "200 OK", "application/json", string.Format("{{\"status\":\"{0}\"}}", EscapeJson(entry.Status)));
+    }
+
+    static string ExtractJsonString(string json, string key) {
+      if (string.IsNullOrEmpty(json)) return null;
+      var m = Regex.Match(json, "\"" + Regex.Escape(key) + "\"\\s*:\\s*\"((?:\\\\.|[^\"])*)\"");
+      return m.Success ? m.Groups[1].Value.Replace("\\\"", "\"").Replace("\\\\", "\\") : null;
+    }
+
+    static string SanitizeFileName(string raw) {
+      string name = string.IsNullOrWhiteSpace(raw) ? "" : raw.Trim();
+      if (!string.IsNullOrEmpty(name)) {
+        name = name.Replace('/', '_').Replace('\\', '_');
+        name = Path.GetFileName(name);
+        foreach (char c in Path.GetInvalidFileNameChars()) {
+          name = name.Replace(c, '_');
+        }
+        name = name.Trim();
+      }
+      if (string.IsNullOrEmpty(name) || name == "." || name == "..") {
+        name = "engawa_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".bin";
+      }
+      return name;
+    }
+
+    static string GetUniqueFilePath(string dir, string fileName) {
+      string candidate = Path.Combine(dir, fileName);
+      if (!File.Exists(candidate)) return candidate;
+      string stem = Path.GetFileNameWithoutExtension(fileName);
+      string ext = Path.GetExtension(fileName);
+      for (int i = 1; i <= 9999; i++) {
+        string next = Path.Combine(dir, string.Format("{0} ({1}){2}", stem, i, ext));
+        if (!File.Exists(next)) return next;
+      }
+      return Path.Combine(dir, Guid.NewGuid().ToString("N").Substring(0, 6) + "_" + fileName);
     }
 
     static void WriteSimpleResponse(NetworkStream stream, string status, string contentType, string text) {

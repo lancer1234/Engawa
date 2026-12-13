@@ -28,7 +28,8 @@ namespace RemoteInputBridge {
     [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hwnd, int id);
     [DllImport("user32.dll", SetLastError = true)] static extern bool AddClipboardFormatListener(IntPtr hwnd);
     [DllImport("user32.dll", SetLastError = true)] static extern bool RemoveClipboardFormatListener(IntPtr hwnd);
-    [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
+    [DllImport("user32.dll", SetLastError = true)] static extern uint GetClipboardSequenceNumber();
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SetCurrentProcessExplicitAppUserModelID(string AppID);
     [DllImport("user32.dll", SetLastError = true)] static extern bool OpenClipboard(IntPtr hWndNewOwner);
     [DllImport("user32.dll", SetLastError = true)] static extern bool CloseClipboard();
     [DllImport("user32.dll", SetLastError = true)] static extern bool EmptyClipboard();
@@ -37,9 +38,12 @@ namespace RemoteInputBridge {
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr GlobalLock(IntPtr hMem);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool GlobalUnlock(IntPtr hMem);
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr GlobalFree(IntPtr hMem);
+    [DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint uPeriod);
+    [DllImport("winmm.dll")] static extern uint timeEndPeriod(uint uPeriod);
 
     const int Port = 19845;
-    const string AppVersion = "1.6.0";
+    const string AppVersion = "1.6.3";
+    const string ToastAumid = "MAKOTOLAB.Engawa";
     const int PushHotkeyId = 0x5249;
     const int ShareUrlHotkeyId = 0x524A;
     const int WM_CLIPBOARDUPDATE = 0x031D;
@@ -109,6 +113,8 @@ namespace RemoteInputBridge {
     static string L(string zh, string en, string ja) { return IsZh ? zh : (IsJa ? ja : en); }
 
     string pairingToken;
+    string receiveFolder = "";
+    readonly Label lblReceiveFolder = new Label();
     readonly UiaWatcher uia = new UiaWatcher();
     readonly MediaController media = new MediaController();
     readonly GamepadBridge gamepad = new GamepadBridge();
@@ -117,7 +123,10 @@ namespace RemoteInputBridge {
     readonly ApnsSender apns = new ApnsSender();
     readonly ApnsConfig apnsCfg = new ApnsConfig();
     readonly NotifyIcon tray = new NotifyIcon();
+    Icon baseTrayIcon;
+    Icon badgeTrayIcon;
     DropZoneForm dropZone;
+    ReceiveBannerForm receiveBanner;
     readonly Label lblClients = new Label();
     readonly Label lblFocus = new Label();
     readonly Label lblApns = new Label();
@@ -335,7 +344,7 @@ namespace RemoteInputBridge {
         advExpanded = !advExpanded;
         advPanel.Visible = advExpanded;
         btnAdvanced.Text = advExpanded ? L("收合 ▴", "Less ▴") : L("進階 ▾", "More ▾");
-        ClientSize = new Size(620, advExpanded ? 480 : 316);
+        ClientSize = new Size(620, advExpanded ? 516 : 316);
       };
       Controls.Add(btnAdvanced);
 
@@ -372,12 +381,42 @@ namespace RemoteInputBridge {
       };
       Controls.Add(lnkAppStore);
 
-      advPanel = new Panel { Bounds = new Rectangle(28, 308, 566, 158), Visible = false, BackColor = Color.Transparent };
+      advPanel = new Panel { Bounds = new Rectangle(28, 308, 566, 194), Visible = false, BackColor = Color.Transparent };
       lblApns.SetBounds(0, 0, 566, 20);
       lblApns.ForeColor = Color.FromArgb(156, 156, 172);
       advPanel.Controls.Add(lblApns);
 
-      txtLog.SetBounds(0, 24, 566, 92);
+      lblReceiveFolder.SetBounds(0, 24, 396, 24);
+      lblReceiveFolder.ForeColor = Color.FromArgb(182, 186, 200);
+      lblReceiveFolder.Font = new Font(uiFontName, 8.6f);
+      lblReceiveFolder.AutoEllipsis = true;
+      UpdateReceiveFolderLabel();
+      advPanel.Controls.Add(lblReceiveFolder);
+
+      var btnChooseFolder = MakeButton(L("接收位置", "Save Folder", "保存先変更"), 402, 22, 92, 26, Color.FromArgb(36, 38, 48), Color.FromArgb(56, 59, 74));
+      btnChooseFolder.Font = new Font(uiFontName, 8.4f);
+      btnChooseFolder.Click += delegate {
+        using (var dlg = new FolderBrowserDialog {
+          Description = L("選擇從手機接收檔案的預設資料夾", "Choose default folder for files sent from phone", "スマホから受信したファイルの保存先フォルダを選択"),
+          SelectedPath = GetEffectiveReceiveFolder()
+        }) {
+          if (dlg.ShowDialog() == DialogResult.OK && !string.IsNullOrWhiteSpace(dlg.SelectedPath)) {
+            receiveFolder = dlg.SelectedPath;
+            try { Directory.CreateDirectory(receiveFolder); } catch { }
+            SaveState();
+            UpdateReceiveFolderLabel();
+            Log(L("已更新接收資料夾：", "Updated receive folder: ", "受信フォルダを変更しました：") + receiveFolder);
+          }
+        }
+      };
+      advPanel.Controls.Add(btnChooseFolder);
+
+      var btnOpenFolder = MakeButton(L("開啟", "Open", "開く"), 500, 22, 66, 26, Color.FromArgb(36, 38, 48), Color.FromArgb(56, 59, 74));
+      btnOpenFolder.Font = new Font(uiFontName, 8.4f);
+      btnOpenFolder.Click += delegate { OpenReceiveFolder(); };
+      advPanel.Controls.Add(btnOpenFolder);
+
+      txtLog.SetBounds(0, 56, 566, 92);
       txtLog.Multiline = true;
       txtLog.ReadOnly = true;
       txtLog.ScrollBars = ScrollBars.Vertical;
@@ -386,15 +425,15 @@ namespace RemoteInputBridge {
       txtLog.BorderStyle = BorderStyle.FixedSingle;
       advPanel.Controls.Add(txtLog);
 
-      var btnTestPush = MakeButton(L("測試推播", "Test Push"), 0, 124, 108, 30, Color.FromArgb(36, 38, 48), Color.FromArgb(56, 59, 74));
+      var btnTestPush = MakeButton(L("測試推播", "Test Push"), 0, 156, 108, 30, Color.FromArgb(36, 38, 48), Color.FromArgb(56, 59, 74));
       btnTestPush.Click += delegate { SendTestPush(); };
       advPanel.Controls.Add(btnTestPush);
 
-      var btnReloadApns = MakeButton(L("重載 APNs", "Reload APNs"), 116, 124, 108, 30, Color.FromArgb(36, 38, 48), Color.FromArgb(56, 59, 74));
+      var btnReloadApns = MakeButton(L("重載 APNs", "Reload APNs"), 116, 156, 108, 30, Color.FromArgb(36, 38, 48), Color.FromArgb(56, 59, 74));
       btnReloadApns.Click += delegate { ReloadApns(true); };
       advPanel.Controls.Add(btnReloadApns);
 
-      var btnResetToken = MakeButton(L("重設配對碼", "Reset Token"), 232, 124, 112, 30, Color.FromArgb(36, 38, 48), Color.FromArgb(56, 59, 74));
+      var btnResetToken = MakeButton(L("重設配對碼", "Reset Token"), 232, 156, 112, 30, Color.FromArgb(36, 38, 48), Color.FromArgb(56, 59, 74));
       btnResetToken.Click += delegate { ResetPairingToken(); };
       advPanel.Controls.Add(btnResetToken);
       Controls.Add(advPanel);
@@ -404,9 +443,12 @@ namespace RemoteInputBridge {
       if (appIcon != null) Icon = appIcon;
 
       tray.Text = L("Engawa", "Engawa", "縁側 (Engawa)");
-      tray.Icon = appIcon ?? SystemIcons.Application;
+      baseTrayIcon = appIcon ?? SystemIcons.Application;
+      badgeTrayIcon = CreateBadgeIcon(baseTrayIcon);
+      tray.Icon = baseTrayIcon;
       tray.Visible = true;
       tray.MouseClick += delegate(object s, MouseEventArgs e) {
+        ClearTrayBadge();
         if (e.Button == MouseButtons.Left) {
           ToggleDropZone();
         }
@@ -415,6 +457,7 @@ namespace RemoteInputBridge {
       var menu = new ContextMenuStrip();
       menu.Items.Add(L("顯示視窗", "Show Window"), null, delegate { Show(); WindowState = FormWindowState.Normal; Activate(); });
       menu.Items.Add(L("傳送目前網頁 (Ctrl+Alt+S)", "Send Active Webpage (Ctrl+Alt+S)"), null, delegate { ShareForegroundBrowserUrl(); });
+      menu.Items.Add(L("開啟接收資料夾", "Open Receive Folder", "受信フォルダを開く"), null, delegate { OpenReceiveFolder(); });
       menu.Items.Add(L("傳送檔案到手機…", "Send File to Phone..."), null, delegate {
         using (var dlg = new OpenFileDialog { Title = L("選擇要傳送到手機的檔案", "Choose a file to send to your phone") }) {
           if (dlg.ShowDialog() == DialogResult.OK) ShareTargetToPhone(dlg.FileName);
@@ -616,8 +659,26 @@ namespace RemoteInputBridge {
         HandleMouseAction(action, dx, dy);
       };
 
+      ws.PairRequested += (reqId, deviceName) => {
+        SafeUI(() => HandlePairRequest(reqId, deviceName));
+      };
+
       ws.LocalShareRequested += target => {
         SafeUI(() => ShareTargetToPhone(target));
+      };
+
+      ws.ReceiveFolderProvider = () => GetEffectiveReceiveFolder();
+      ws.FileUploaded += (savedPath, size) => {
+        SafeUI(() => {
+          string name = Path.GetFileName(savedPath);
+          string summary = name + " (" + FormatBytes(size) + ")";
+          Log(L("已從手機接收檔案：", "Received file from phone: ", "スマホからファイルを受信：") + summary);
+          ShowWindowsToast(
+            L("已收到來自手機的檔案", "File received from phone", "スマホからファイルを受信しました"),
+            summary,
+            savedPath
+          );
+        });
       };
     }
 
@@ -761,26 +822,115 @@ namespace RemoteInputBridge {
       SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(Input)));
     }
 
+    readonly object smoothLock = new object();
+    readonly AutoResetEvent smoothSignal = new AutoResetEvent(false);
+    double smoothRemX, smoothRemY;
+    Thread smoothThread;
+    volatile bool smoothDisposed;
+
+    void EnsureSmoothThread() {
+      if (smoothThread != null || smoothDisposed) return;
+      smoothThread = new Thread(MouseSmoothLoop) { IsBackground = true, Priority = ThreadPriority.AboveNormal };
+      smoothThread.Start();
+    }
+
+    void MouseSmoothLoop() {
+      while (!smoothDisposed) {
+        smoothSignal.WaitOne();
+        if (smoothDisposed) break;
+        bool timerActive = false;
+        try {
+          timeBeginPeriod(1);
+          timerActive = true;
+          while (!smoothDisposed) {
+            int stepX = 0, stepY = 0;
+            bool done = false;
+            lock (smoothLock) {
+              double ax = Math.Abs(smoothRemX);
+              double ay = Math.Abs(smoothRemY);
+              if (ax < 0.5 && ay < 0.5) {
+                smoothRemX = 0;
+                smoothRemY = 0;
+                done = true;
+              } else if (ax <= 1.5 && ay <= 1.5) {
+                stepX = (int)Math.Round(smoothRemX);
+                stepY = (int)Math.Round(smoothRemY);
+                smoothRemX = 0;
+                smoothRemY = 0;
+              } else {
+                double sx = smoothRemX * 0.42;
+                double sy = smoothRemY * 0.42;
+                stepX = sx > 0 ? Math.Max(1, (int)Math.Floor(sx)) : (sx < 0 ? Math.Min(-1, (int)Math.Ceiling(sx)) : 0);
+                stepY = sy > 0 ? Math.Max(1, (int)Math.Floor(sy)) : (sy < 0 ? Math.Min(-1, (int)Math.Ceiling(sy)) : 0);
+                if (stepX == 0 && ax >= 0.5) stepX = smoothRemX > 0 ? 1 : -1;
+                if (stepY == 0 && ay >= 0.5) stepY = smoothRemY > 0 ? 1 : -1;
+                smoothRemX -= stepX;
+                smoothRemY -= stepY;
+              }
+            }
+            if (done) break;
+            if (stepX != 0 || stepY != 0) SendMouseDelta(stepX, stepY);
+            Thread.Sleep(4);
+          }
+        } catch { } finally {
+          if (timerActive) { try { timeEndPeriod(1); } catch { } }
+        }
+      }
+    }
+
+    static void SendMouseDelta(int dx, int dy) {
+      var inp = new Input[1];
+      inp[0].type = 0; inp[0].data.mouse.x = dx; inp[0].data.mouse.y = dy; inp[0].data.mouse.flags = 0x0001;
+      SendInput(1, inp, Marshal.SizeOf(typeof(Input)));
+    }
+
+    void FlushSmoothMouse() {
+      int fx = 0, fy = 0;
+      lock (smoothLock) {
+        fx = (int)Math.Round(smoothRemX);
+        fy = (int)Math.Round(smoothRemY);
+        smoothRemX = 0;
+        smoothRemY = 0;
+      }
+      if (fx != 0 || fy != 0) SendMouseDelta(fx, fy);
+    }
+
     void HandleMouseAction(string action, int dx, int dy) {
       if (action == "move") {
-        var inp = new Input[1];
-        inp[0].type = 0; inp[0].data.mouse.x = dx; inp[0].data.mouse.y = dy; inp[0].data.mouse.flags = 0x0001;
-        SendInput(1, inp, Marshal.SizeOf(typeof(Input)));
+        if (dx == 0 && dy == 0) return;
+        bool sendNow = false;
+        lock (smoothLock) {
+          if (Math.Abs(smoothRemX) < 0.5 && Math.Abs(smoothRemY) < 0.5 && Math.Abs(dx) <= 3 && Math.Abs(dy) <= 3) {
+            sendNow = true;
+          } else {
+            smoothRemX += dx;
+            smoothRemY += dy;
+          }
+        }
+        if (sendNow) {
+          SendMouseDelta(dx, dy);
+        } else {
+          EnsureSmoothThread();
+          smoothSignal.Set();
+        }
       } else if (action == "scroll") {
         var inp = new Input[1];
         inp[0].type = 0; inp[0].data.mouse.data = unchecked((uint)dy); inp[0].data.mouse.flags = 0x0800;
         SendInput(1, inp, Marshal.SizeOf(typeof(Input)));
       } else if (action == "left_click") {
+        FlushSmoothMouse();
         var inp = new Input[2];
         inp[0].type = 0; inp[0].data.mouse.flags = 0x0002;
         inp[1].type = 0; inp[1].data.mouse.flags = 0x0004;
         SendInput(2, inp, Marshal.SizeOf(typeof(Input)));
       } else if (action == "right_click") {
+        FlushSmoothMouse();
         var inp = new Input[2];
         inp[0].type = 0; inp[0].data.mouse.flags = 0x0008;
         inp[1].type = 0; inp[1].data.mouse.flags = 0x0010;
         SendInput(2, inp, Marshal.SizeOf(typeof(Input)));
       } else if (action == "left_down" || action == "left_up" || action == "right_down" || action == "right_up") {
+        FlushSmoothMouse();
         var inp = new Input[1];
         inp[0].type = 0;
         inp[0].data.mouse.flags = action == "left_down" ? 0x0002u : action == "left_up" ? 0x0004u : action == "right_down" ? 0x0008u : 0x0010u;
@@ -1194,20 +1344,217 @@ namespace RemoteInputBridge {
           apnsCfg.ActivityToken = ReadJsonStr(json, "activityToken");
           string sbx = ReadJsonStr(json, "useSandbox");
           if (sbx == "true" || sbx == "false") apnsCfg.UseSandbox = (sbx == "true");
+          string rf = ReadJsonStr(json, "receiveFolder");
+          if (!string.IsNullOrWhiteSpace(rf)) receiveFolder = rf;
         } else {
           SaveState();
         }
       } catch { }
     }
 
+    string GetEffectiveReceiveFolder() {
+      if (!string.IsNullOrWhiteSpace(receiveFolder)) return receiveFolder;
+      string dl = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "Engawa");
+      return dl;
+    }
+
+    void UpdateReceiveFolderLabel() {
+      lblReceiveFolder.Text = L("接收資料夾：", "Receive folder: ", "保存先：") + GetEffectiveReceiveFolder();
+    }
+
+    void OpenReceiveFolder() {
+      ClearTrayBadge();
+      try {
+        string dir = GetEffectiveReceiveFolder();
+        Directory.CreateDirectory(dir);
+        Process.Start(new ProcessStartInfo(dir) { UseShellExecute = true });
+      } catch { }
+    }
+
+    void ClearTrayBadge() {
+      try {
+        if (baseTrayIcon != null && tray.Icon != baseTrayIcon) tray.Icon = baseTrayIcon;
+      } catch { }
+    }
+
+    static Icon CreateBadgeIcon(Icon src) {
+      if (src == null) return null;
+      try {
+        using (var bmp = new Bitmap(32, 32))
+        using (var g = Graphics.FromImage(bmp)) {
+          g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+          g.DrawIcon(src, new Rectangle(0, 0, 32, 32));
+          using (var ring = new SolidBrush(Color.FromArgb(20, 22, 28))) g.FillEllipse(ring, 19, 1, 12, 12);
+          using (var dot = new SolidBrush(Color.FromArgb(48, 209, 88))) g.FillEllipse(dot, 21, 3, 8, 8);
+          return Icon.FromHandle(bmp.GetHicon());
+        }
+      } catch {
+        return src;
+      }
+    }
+
+    static void EnsureToastAumidRegistered() {
+      try {
+        SetCurrentProcessExplicitAppUserModelID(ToastAumid);
+        using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Classes\AppUserModelId\" + ToastAumid)) {
+          if (k != null) {
+            k.SetValue("DisplayName", "Engawa");
+            k.SetValue("IconUri", Application.ExecutablePath);
+          }
+        }
+      } catch { }
+    }
+
+    void ShowWindowsToast(string title, string body, string savedPath) {
+      try {
+        EnsureToastAumidRegistered();
+        string escTitle = System.Security.SecurityElement.Escape(title ?? "Engawa");
+        string escBody = System.Security.SecurityElement.Escape(body ?? "");
+        string xmlStr =
+          "<toast activationType=\"foreground\">" +
+          "  <visual>" +
+          "    <binding template=\"ToastGeneric\">" +
+          "      <text>" + escTitle + "</text>" +
+          "      <text>" + escBody + "</text>" +
+          "    </binding>" +
+          "  </visual>" +
+          "</toast>";
+        var doc = new Windows.Data.Xml.Dom.XmlDocument();
+        doc.LoadXml(xmlStr);
+        var toast = new Windows.UI.Notifications.ToastNotification(doc);
+        toast.Activated += delegate {
+          try {
+            if (!string.IsNullOrEmpty(savedPath) && File.Exists(savedPath)) {
+              Process.Start(new ProcessStartInfo("explorer.exe", "/select,\"" + savedPath + "\"") { UseShellExecute = true });
+            } else {
+              OpenReceiveFolder();
+            }
+          } catch { }
+        };
+        Windows.UI.Notifications.ToastNotificationManager.CreateToastNotifier(ToastAumid).Show(toast);
+      } catch {
+        try { tray.ShowBalloonTip(2600, title ?? "Engawa", body ?? "", ToolTipIcon.Info); } catch { }
+      }
+      try {
+        if (badgeTrayIcon != null) tray.Icon = badgeTrayIcon;
+        ShowFloatingReceiveBanner(title, body, savedPath);
+      } catch { }
+    }
+
+    void ShowFloatingReceiveBanner(string title, string body, string savedPath) {
+      if (receiveBanner == null || receiveBanner.IsDisposed) {
+        receiveBanner = new ReceiveBannerForm(IsZh);
+      }
+      receiveBanner.ShowNotice(title, body, savedPath, () => { ClearTrayBadge(); OpenReceiveFolder(); });
+    }
+
+    sealed class ReceiveBannerForm : Form {
+      [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+      readonly System.Windows.Forms.Timer hideTimer = new System.Windows.Forms.Timer();
+      readonly bool isZh;
+      string titleText = "";
+      string bodyText = "";
+      string targetPath = "";
+      Action onFallbackFolder;
+
+      protected override bool ShowWithoutActivation { get { return true; } }
+      protected override CreateParams CreateParams {
+        get {
+          var cp = base.CreateParams;
+          cp.ExStyle |= 0x08000000 | 0x00000080; // WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW
+          return cp;
+        }
+      }
+
+      public ReceiveBannerForm(bool isZh) {
+        this.isZh = isZh;
+        FormBorderStyle = FormBorderStyle.None;
+        ShowInTaskbar = false;
+        TopMost = true;
+        DoubleBuffered = true;
+        StartPosition = FormStartPosition.Manual;
+        ClientSize = new Size(328, 68);
+        BackColor = Color.FromArgb(24, 26, 34);
+        Cursor = Cursors.Hand;
+        Font = new Font(isZh ? "Microsoft JhengHei UI" : "Segoe UI", 9f);
+
+        Load += delegate {
+          try {
+            int pref = 2;
+            DwmSetWindowAttribute(Handle, 33, ref pref, sizeof(int));
+          } catch { }
+        };
+
+        hideTimer.Interval = 4500;
+        hideTimer.Tick += delegate { hideTimer.Stop(); Hide(); };
+
+        Click += delegate {
+          hideTimer.Stop();
+          Hide();
+          try {
+            if (!string.IsNullOrEmpty(targetPath) && File.Exists(targetPath)) {
+              Process.Start(new ProcessStartInfo("explorer.exe", "/select,\"" + targetPath + "\"") { UseShellExecute = true });
+            } else if (onFallbackFolder != null) {
+              onFallbackFolder();
+            }
+          } catch { }
+        };
+      }
+
+      public void ShowNotice(string title, string body, string savedPath, Action fallbackOpen) {
+        titleText = title ?? "Engawa";
+        bodyText = body ?? "";
+        targetPath = savedPath ?? "";
+        onFallbackFolder = fallbackOpen;
+        var area = Screen.PrimaryScreen.WorkingArea;
+        Location = new Point(area.Right - Width - 16, area.Bottom - Height - 16);
+        if (!Visible) Show();
+        Invalidate();
+        hideTimer.Stop();
+        hideTimer.Start();
+      }
+
+      protected override void OnPaint(PaintEventArgs e) {
+        base.OnPaint(e);
+        var g = e.Graphics;
+        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+        using (var pen = new Pen(Color.FromArgb(58, 62, 78), 1f)) {
+          g.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+        }
+        using (var badge = new SolidBrush(Color.FromArgb(30, 74, 52))) {
+          g.FillEllipse(badge, 14, 16, 36, 36);
+        }
+        using (var pen = new Pen(Color.FromArgb(88, 224, 148), 2.2f)) {
+          pen.StartCap = System.Drawing.Drawing2D.LineCap.Round;
+          pen.EndCap = System.Drawing.Drawing2D.LineCap.Round;
+          pen.LineJoin = System.Drawing.Drawing2D.LineJoin.Round;
+          g.DrawLines(pen, new[] { new Point(25, 35), new Point(30, 40), new Point(39, 29) });
+        }
+        using (var fTitle = new Font(Font.FontFamily, 9.4f, FontStyle.Bold))
+        using (var fBody = new Font(Font.FontFamily, 8.5f)) {
+          TextRenderer.DrawText(g, titleText, fTitle, new Rectangle(60, 13, Width - 74, 20), Color.FromArgb(240, 242, 248), TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
+          TextRenderer.DrawText(g, bodyText, fBody, new Rectangle(60, 35, Width - 74, 20), Color.FromArgb(164, 170, 188), TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
+        }
+      }
+    }
+
+    static string FormatBytes(long b) {
+      if (b < 1024) return b + " B";
+      if (b < 1024 * 1024) return (b / 1024.0).ToString("0.0") + " KB";
+      if (b < 1024L * 1024 * 1024) return (b / (1024.0 * 1024.0)).ToString("0.0") + " MB";
+      return (b / (1024.0 * 1024.0 * 1024.0)).ToString("0.00") + " GB";
+    }
+
     void SaveState() {
       try {
         string json = string.Format(
-          "{{\n  \"pairingToken\": \"{0}\",\n  \"deviceToken\": \"{1}\",\n  \"activityToken\": \"{2}\",\n  \"useSandbox\": \"{3}\"\n}}\n",
+          "{{\n  \"pairingToken\": \"{0}\",\n  \"deviceToken\": \"{1}\",\n  \"activityToken\": \"{2}\",\n  \"useSandbox\": \"{3}\",\n  \"receiveFolder\": \"{4}\"\n}}\n",
           WsServer.EscapeJson(pairingToken),
           WsServer.EscapeJson(apnsCfg.DeviceToken),
           WsServer.EscapeJson(apnsCfg.ActivityToken),
-          apnsCfg.UseSandbox ? "true" : "false"
+          apnsCfg.UseSandbox ? "true" : "false",
+          WsServer.EscapeJson(receiveFolder ?? "")
         );
         File.WriteAllText(StatePath, json, new UTF8Encoding(false));
       } catch { }
@@ -1417,6 +1764,8 @@ namespace RemoteInputBridge {
 
     protected override void Dispose(bool disposing) {
       if (disposing) {
+        smoothDisposed = true;
+        try { smoothSignal.Set(); } catch { }
         if (IsHandleCreated) RemoveClipboardFormatListener(Handle);
         UnregisterHotKey(Handle, PushHotkeyId);
         UnregisterHotKey(Handle, ShareUrlHotkeyId);
@@ -1432,6 +1781,33 @@ namespace RemoteInputBridge {
         if (ws != null) ws.Dispose();
       }
       base.Dispose(disposing);
+    }
+
+    void HandlePairRequest(string reqId, string deviceName) {
+      string dev = string.IsNullOrWhiteSpace(deviceName) ? "iPhone" : deviceName.Trim();
+      Log(L("收到裝置配對請求：", "Pairing request from: ", "ペアリング要求：") + dev);
+      try { System.Media.SystemSounds.Exclamation.Play(); } catch { }
+      using (var topOwner = new Form { TopMost = true, StartPosition = FormStartPosition.CenterScreen, ShowInTaskbar = false, Width = 1, Height = 1, Opacity = 0 }) {
+        topOwner.Show();
+        topOwner.Activate();
+        var res = MessageBox.Show(
+          topOwner,
+          string.Format(
+            L("「{0}」請求與這台電腦配對連線。\n\n是否允許此裝置使用鍵盤輸入、剪貼簿與檔案互傳？",
+              "\"{0}\" wants to pair with this PC.\n\nAllow keyboard input, clipboard sync, and file transfer?",
+              "「{0}」からペアリング要求が届きました。\n\nキーボード入力・クリップボード・ファイル転送を許可しますか？"),
+            dev
+          ),
+          L("Engawa · 配對確認", "Engawa · Pair Request", "縁側 · ペアリング確認"),
+          MessageBoxButtons.YesNo,
+          MessageBoxIcon.Question
+        );
+        bool approved = (res == DialogResult.Yes);
+        if (ws != null) ws.ResolvePairRequest(reqId, approved);
+        Log(approved
+          ? L("已核准配對：" + dev, "Approved pairing: " + dev, "ペアリングを許可しました：" + dev)
+          : L("已拒絕配對：" + dev, "Rejected pairing: " + dev, "ペアリングを拒否しました：" + dev));
+      }
     }
 
     void ShareForegroundBrowserUrl() {
@@ -1759,6 +2135,7 @@ namespace RemoteInputBridge {
         }
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
+        EnsureToastAumidRegistered();
         Application.Run(new BridgeApp(sendTarget));
       }
     }

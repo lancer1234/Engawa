@@ -55,7 +55,7 @@ namespace RemoteInputBridge {
         udp.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
         udp.Client.Bind(new IPEndPoint(IPAddress.Any, DiscoveryPort));
         udp.EnableBroadcast = true;
-        udpThread = new Thread(UdpListenLoop) { IsBackground = true };
+        udpThread = new Thread(UdpListenLoop) { IsBackground = true, Priority = ThreadPriority.AboveNormal };
         udpThread.Start();
       } catch {
         try { if (udp != null) udp.Close(); } catch { }

@@ -25,6 +25,8 @@ $appArgs = @(
   "/r:$(Join-Path $winmd 'Windows.Foundation.winmd')",
   "/r:$(Join-Path $winmd 'Windows.Media.winmd')",
   "/r:$(Join-Path $winmd 'Windows.Storage.winmd')",
+  "/r:$(Join-Path $winmd 'Windows.UI.winmd')",
+  "/r:$(Join-Path $winmd 'Windows.Data.winmd')",
   "/r:$(Join-Path $wpf 'UIAutomationClient.dll')",
   "/r:$(Join-Path $wpf 'UIAutomationTypes.dll')"
 )
